@@ -1,0 +1,7 @@
+-- Rien à surcharger : les défauts d'Omarchy (hyprland/variables.lua) ciblent
+-- déjà ii.
+--
+--   hl.env("qsConfig", "ii")
+--   settingsApp = ".../quickshell/$qsConfig/settings.qml"
+--
+-- Ce fichier existe pour que chaque variante ait les mêmes quatre fragments.

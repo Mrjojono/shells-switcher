@@ -1,0 +1,675 @@
+#!/usr/bin/env bash
+# omarchy-shells — switch between Quickshell desktop-shell variants on Omarchy.
+#
+# The active variant is a symlink in the registry. Every `use` regenerates four
+# thin shim files in ~/.config/hypr/custom/ so Hyprland always loads exactly one
+# variant, while these hand-written pieces stay yours:
+#
+#   ~/.config/hypr/custom/rules.lua      (window rules, untouched)
+#   ~/.config/hypr/custom/general.lua    (untouched)
+#   ~/.config/hypr/custom/env.lua        (GENERATED)
+#   ~/.config/hypr/custom/variables.lua  (GENERATED)
+#   ~/.config/hypr/custom/keybinds.lua   (GENERATED)
+#   ~/.config/hypr/custom/execs.lua      (GENERATED)
+#
+# Nothing is ever written to /usr/share/omarchy.
+
+set -euo pipefail
+
+VERSION="0.1.0"
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ROOT="${OMARCHY_SHELLS_HOME:-$CONFIG_HOME/omarchy/shells}"
+QS_ROOT="$CONFIG_HOME/quickshell"
+HYPR_CUSTOM="$CONFIG_HOME/hypr/custom"
+ACTIVE_LINK="$ROOT/active"
+SHIM_MARKER="Généré par omarchy-shells"
+
+if [[ -t 1 ]]; then
+  B=$'\e[1m'; D=$'\e[2m'; R=$'\e[0m'
+  G=$'\e[32m'; Y=$'\e[33m'; E=$'\e[31m'; C=$'\e[36m'
+else
+  B=''; D=''; R=''; G=''; Y=''; E=''; C=''
+fi
+
+# ---------------------------------------------------------------- helpers
+
+die()  { printf '%s\n' "${E}omarchy-shells:${R} $*" >&2; exit 1; }
+info() { printf '%s\n' "$*"; }
+ok()   { printf '%s\n' "${G}✓${R} $*"; }
+warn() { printf '%s\n' "${Y}!${R} $*" >&2; }
+has()  { command -v "$1" >/dev/null 2>&1; }
+
+# Directory of a variant in the registry.
+variant_dir() { printf '%s/%s' "$ROOT" "$1"; }
+
+# Read one key from a manifest without leaking its variables into our shell.
+mget() {
+  local dir=$1 key=$2
+  (
+    set +u
+    # shellcheck disable=SC1090
+    . "$dir/manifest.conf" >/dev/null 2>&1 || exit 0
+    printf '%s' "${!key-}"
+  )
+}
+
+# Quickshell config directory used by a variant.
+qs_dir() {
+  local dir cfg
+  dir=$(variant_dir "$1")
+  cfg=$(mget "$dir" QS_CONFIG)
+  [[ -n $cfg ]] || cfg=$1
+  printf '%s/%s' "$QS_ROOT" "$cfg"
+}
+
+valid_name() { [[ $1 =~ ^[A-Za-z0-9._-]+$ ]]; }
+
+# All variants, sorted, excluding the `active` symlink and dot-directories.
+variant_names() {
+  local d
+  for d in "$ROOT"/*; do
+    [[ -e $d ]] || continue
+    [[ -L $d ]] && continue
+    [[ -f "$d/manifest.conf" ]] || continue
+    basename "$d"
+  done | sort
+}
+
+installed_names() {
+  local n
+  while IFS= read -r n; do
+    [[ -f "$(qs_dir "$n")/shell.qml" ]] && printf '%s\n' "$n"
+  done < <(variant_names)
+}
+
+current() {
+  [[ -L $ACTIVE_LINK ]] || return 1
+  local target
+  target=$(readlink -f "$ACTIVE_LINK") || return 1
+  [[ -n $target && -d $target ]] || return 1
+  basename "$target"
+}
+
+# ---------------------------------------------------------------- shims
+
+backup_shims() {
+  local need=0 f
+  for f in env.lua variables.lua keybinds.lua execs.lua; do
+    [[ -f "$HYPR_CUSTOM/$f" ]] || continue
+    grep -q "$SHIM_MARKER" "$HYPR_CUSTOM/$f" 2>/dev/null || need=1
+  done
+  (( need )) || return 0
+
+  local bdir="$ROOT/.backups/$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$bdir"
+  for f in env.lua variables.lua keybinds.lua execs.lua; do
+    [[ -f "$HYPR_CUSTOM/$f" ]] && cp -a "$HYPR_CUSTOM/$f" "$bdir/"
+  done
+  info "${D}Sauvegarde de la config actuelle → $bdir${R}"
+}
+
+write_shims() {
+  local name=$1 dir=$2
+  mkdir -p "$HYPR_CUSTOM"
+
+  _write() {
+    local file=$1; shift
+    {
+      printf '%s\n' "-- $SHIM_MARKER — ne pas éditer à la main."
+      printf '%s\n' "-- Variante active : $name"
+      printf '%s\n' "$@"
+    } >| "$HYPR_CUSTOM/$file"
+  }
+
+  _write env.lua \
+    "if is_file_exists(\"$ROOT/common/env.lua\") then dofile(\"$ROOT/common/env.lua\") end" \
+    "dofile(\"$dir/env.lua\")"
+
+  _write variables.lua \
+    "if is_file_exists(\"$ROOT/personal.lua\") then dofile(\"$ROOT/personal.lua\") end" \
+    "dofile(\"$dir/variables.lua\")"
+
+  _write keybinds.lua \
+    "if is_file_exists(\"$ROOT/common/keybinds.lua\") then dofile(\"$ROOT/common/keybinds.lua\") end" \
+    "dofile(\"$dir/keybinds.lua\")"
+
+  _write execs.lua \
+    "if is_file_exists(\"$ROOT/common/execs.lua\") then dofile(\"$ROOT/common/execs.lua\") end" \
+    "dofile(\"$dir/execs.lua\")"
+}
+
+# ---------------------------------------------------------------- actions
+
+reload_hypr() {
+  # Échappatoire pour les tests hors session (ne touche pas au Hyprland réel).
+  if [[ ${OMARCHY_SHELLS_SKIP_HYPRCTL-} == 1 ]]; then
+    info "${D}hyprctl ignoré (OMARCHY_SHELLS_SKIP_HYPRCTL=1)${R}"
+    return 0
+  fi
+  if has hyprctl && hyprctl version >/dev/null 2>&1; then
+    hyprctl reload >/dev/null 2>&1 || { warn "hyprctl reload a échoué"; return 0; }
+    sleep 0.4
+    local errs
+    errs=$(hyprctl configerrors 2>/dev/null || true)
+    if [[ -n ${errs//[[:space:]]/} ]]; then
+      warn "Hyprland signale des erreurs de configuration :"
+      printf '%s\n' "$errs" | sed 's/^/    /' >&2
+    fi
+  else
+    warn "Hyprland injoignable : config non rechargée (les binds suivront à la prochaine session)"
+  fi
+}
+
+stop_shell() {
+  local pids
+  pids=$(pgrep -u "$USER" -x qs 2>/dev/null || true)
+  if [[ -z $pids ]]; then
+    pids=$(pgrep -u "$USER" -x quickshell 2>/dev/null || true)
+  fi
+  [[ -n $pids ]] || return 0
+
+  kill $pids 2>/dev/null || true
+  local i
+  for i in {1..40}; do
+    pgrep -u "$USER" -x qs >/dev/null 2>&1 || \
+      pgrep -u "$USER" -x quickshell >/dev/null 2>&1 || return 0
+    sleep 0.1
+  done
+  warn "le shell ne répond pas, envoi de SIGKILL"
+  pkill -9 -u "$USER" -x qs 2>/dev/null || true
+  pkill -9 -u "$USER" -x quickshell 2>/dev/null || true
+  sleep 0.3
+}
+
+start_shell() {
+  local dir=$1 cmd=$2 envf=${3-}
+
+  if [[ -n $envf && -f "$dir/$envf" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$dir/$envf"
+    set +a
+  fi
+
+  # setsid: the new shell must survive its parent (a bar widget or the old shell).
+  ( cd "$dir" && setsid -f bash -lc "$cmd" >/dev/null 2>&1 )
+}
+
+verify_shell() {
+  local cfg=$1 i
+  for i in {1..50}; do
+    if pgrep -u "$USER" -x qs >/dev/null 2>&1 || pgrep -u "$USER" -x quickshell >/dev/null 2>&1; then
+      ok "shell démarré${cfg:+ (qs -c $cfg)}"
+      return 0
+    fi
+    sleep 0.1
+  done
+  warn "aucun processus qs après 5 s — lance: omarchy-shells doctor"
+  return 1
+}
+
+# ---------------------------------------------------------------- commands
+
+cmd_list() {
+  local json=0
+  [[ ${1-} == --json ]] && json=1
+
+  local cur names=()
+  cur=$(current 2>/dev/null || true)
+  mapfile -t names < <(variant_names)
+
+  if (( json )); then
+    local first=1 n act ins
+    printf '['
+    for n in "${names[@]}"; do
+      act=false; ins=false
+      [[ $n == "$cur" ]] && act=true
+      [[ -f "$(qs_dir "$n")/shell.qml" ]] && ins=true
+      (( first )) || printf ','
+      first=0
+      printf '{"name":"%s","active":%s,"installed":%s}' "$n" "$act" "$ins"
+    done
+    printf ']\n'
+    return 0
+  fi
+
+  if (( ${#names[@]} == 0 )); then
+    info "Aucune variante. Lance install.sh ou: omarchy-shells install <git-url>"
+    return 0
+  fi
+
+  printf '%-16s %-8s %-10s %s\n' "VARIANTE" "ACTIVE" "INSTALLÉ" "LANCEMENT"
+  local n cfg
+  for n in "${names[@]}"; do
+    cfg=$(mget "$(variant_dir "$n")" LAUNCH)
+    [[ -n $cfg ]] || cfg="qs -c $n"
+    printf '%-16s %-8s %-10s %s\n' \
+      "$n" \
+      "$([[ $n == "$cur" ]] && echo "  *" || echo "-")" \
+      "$([[ -f "$(qs_dir "$n")/shell.qml" ]] && echo "oui" || echo "NON")" \
+      "$cfg"
+  done
+}
+
+cmd_current() {
+  local cur
+  cur=$(current 2>/dev/null || true)
+  if [[ -z $cur ]]; then
+    printf '%s\n' "aucune"
+    return 1
+  fi
+  printf '%s\n' "$cur"
+}
+
+cmd_use() {
+  local name="" restart=1
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --no-restart) restart=0; shift ;;
+      -*) die "option inconnue: $1" ;;
+      *) name=$1; shift ;;
+    esac
+  done
+
+  [[ -n $name ]] || die "usage: omarchy-shells use <variante> [--no-restart]"
+  valid_name "$name" || die "nom invalide: $name"
+
+  local dir
+  dir=$(variant_dir "$name")
+  [[ -f "$dir/manifest.conf" ]] || die "variante inconnue: $name (voir: omarchy-shells list)"
+
+  local qs_config launch env_file post
+  qs_config=$(mget "$dir" QS_CONFIG); [[ -n $qs_config ]] || qs_config=$name
+  launch=$(mget "$dir" LAUNCH);       [[ -n $launch ]]    || launch="qs -c $qs_config"
+  env_file=$(mget "$dir" ENV_FILE)
+  post=$(mget "$dir" POST_SWITCH)
+
+  if [[ ! -f "$(qs_dir "$name")/shell.qml" ]]; then
+    warn "shell.qml introuvable dans $(qs_dir "$name") — le shell risque de ne pas démarrer"
+  fi
+
+  backup_shims
+  ln -sfn "$dir" "$ACTIVE_LINK"
+  write_shims "$name" "$dir"
+  info "Variante active : ${B}$name${R}"
+
+  reload_hypr
+
+  if (( restart )); then
+    stop_shell
+    start_shell "$dir" "$launch" "$env_file"
+    verify_shell "$qs_config" || true
+  else
+    info "${D}--no-restart : shell laissé tel quel${R}"
+  fi
+
+  if [[ -n $post ]]; then
+    info "${D}→ post-switch: $post${R}"
+    ( cd "$dir" && bash -lc "$post" ) || warn "post-switch a échoué"
+  fi
+
+  return 0
+}
+
+cmd_next() {
+  local restart_arg=()
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --no-restart) restart_arg=(--no-restart); shift ;;
+      *) die "option inconnue: $1" ;;
+    esac
+  done
+
+  local cur names=()
+  cur=$(current 2>/dev/null || true)
+  mapfile -t names < <(installed_names)
+
+  (( ${#names[@]} > 0 )) || { mapfile -t names < <(variant_names); }
+  (( ${#names[@]} > 0 )) || die "aucune variante installée"
+
+  local i next=""
+  if [[ -z $cur ]]; then
+    next=${names[0]}
+  else
+    for i in "${!names[@]}"; do
+      if [[ ${names[i]} == "$cur" ]]; then
+        next=${names[$(((i + 1) % ${#names[@]}))]}
+        break
+      fi
+    done
+  fi
+  [[ -n $next ]] || next=${names[0]}
+
+  info "${D}→ $next${R}"
+  cmd_use "$next" "${restart_arg[@]}"
+}
+
+cmd_choose() {
+  local names=() cur
+  mapfile -t names < <(installed_names)
+  (( ${#names[@]} > 0 )) || mapfile -t names < <(variant_names)
+  (( ${#names[@]} > 0 )) || die "aucune variante installée"
+  cur=$(current 2>/dev/null || true)
+
+  if (( ${#names[@]} == 1 )); then
+    cmd_use "${names[0]}"
+    return 0
+  fi
+
+  local pick=""
+  if has fzf; then
+    pick=$(printf '%s\n' "${names[@]}" |
+      fzf --prompt="Shell > " --height=40% --reverse --no-multi \
+          --header="Actuel: ${cur:-aucun} — Entrée pour appliquer")
+  elif has gum; then
+    pick=$(printf '%s\n' "${names[@]}" | gum choose --header "Actuel: ${cur:-aucun}")
+  else
+    local i choice
+    printf '%s\n' "Shells disponibles (actuel: ${cur:-aucun})"
+    for i in "${!names[@]}"; do
+      printf '  %d) %s%s\n' "$((i + 1))" "${names[i]}" \
+        "$([[ ${names[i]} == "$cur" ]] && echo "  *" || true)"
+    done
+    printf 'Choix: '
+    read -r choice
+    [[ $choice =~ ^[0-9]+$ ]] || die "choix invalide"
+    (( choice >= 1 && choice <= ${#names[@]} )) || die "hors limites"
+    pick=${names[$((choice - 1))]}
+  fi
+
+  [[ -n $pick ]] || { info "annulé"; return 1; }
+  cmd_use "$pick"
+}
+
+cmd_doctor() {
+  local fail=0 cur n dir cfg launch qdir
+  cur=$(current 2>/dev/null || true)
+
+  info "${B}omarchy-shells $VERSION${R}"
+  info "registre   : $ROOT"
+  info "quickshell : $QS_ROOT"
+  info "actif      : ${cur:-aucun}"
+  info ""
+
+  [[ -d $ROOT ]] || { warn "registre absent: $ROOT"; fail=1; }
+
+  if [[ -L $ACTIVE_LINK ]]; then
+    if [[ -d $ACTIVE_LINK ]]; then ok "lien actif valide"
+    else warn "lien actif cassé: $(readlink "$ACTIVE_LINK")"; fail=1; fi
+  else
+    warn "aucun lien actif (normal avant le premier use)"
+  fi
+
+  for n in $(variant_names); do
+    dir=$(variant_dir "$n")
+    qdir=$(qs_dir "$n")
+    cfg=$(mget "$dir" QS_CONFIG); [[ -n $cfg ]] || cfg=$n
+    launch=$(mget "$dir" LAUNCH); [[ -n $launch ]] || launch="qs -c $cfg"
+
+    printf '%s\n' "${C}$n${R}"
+    if [[ -f $qdir/shell.qml ]]; then
+      ok "  shell.qml → $qdir"
+    else
+      warn "  shell.qml manquant → $qdir"; fail=1
+    fi
+
+    local bin=${launch%% *}
+    if has "$bin" || [[ -x $bin ]]; then
+      ok "  lanceur: $launch"
+    else
+      warn "  lanceur introuvable: $bin"; fail=1
+    fi
+
+    local f
+    for f in manifest.conf env.lua variables.lua keybinds.lua execs.lua; do
+      [[ -f "$dir/$f" ]] || { warn "  fragment manquant: $f"; fail=1; }
+    done
+  done
+
+  local nqs
+  nqs=$(pgrep -u "$USER" -x qs 2>/dev/null | wc -l)
+  if (( nqs > 1 )); then
+    warn "$nqs processus qs vivants (barres en double) — omarchy-shells use $cur"
+    fail=1
+  elif (( nqs == 1 )); then
+    ok "1 seul processus qs"
+  else
+    warn "aucun processus qs en cours"
+  fi
+
+  local f
+  for f in env.lua variables.lua keybinds.lua execs.lua; do
+    if [[ -f "$HYPR_CUSTOM/$f" ]] && grep -q "$SHIM_MARKER" "$HYPR_CUSTOM/$f"; then
+      ok "shim $f"
+    else
+      warn "shim $f absent ou non généré (lance: omarchy-shells use ${cur:-<variante>})"
+      fail=1
+    fi
+  done
+
+  if has hyprctl && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE-} ]]; then
+    local errs
+    errs=$(hyprctl configerrors 2>/dev/null || true)
+    if [[ -n ${errs//[[:space:]]/} ]]; then
+      warn "erreurs Hyprland:"; printf '%s\n' "$errs" | sed 's/^/    /'
+      fail=1
+    else
+      ok "config Hyprland sans erreur"
+    fi
+  fi
+
+  info ""
+  if (( fail )); then warn "des points demandent ton attention"; return 1; fi
+  ok "tout est en ordre"
+}
+
+cmd_install() {
+  local src="" name="" qs_config="" force=0 with_packages=0
+
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --name) name=${2:?nom manquant}; shift 2 ;;
+      --qs-config) qs_config=${2:?config manquante}; shift 2 ;;
+      --force) force=1; shift ;;
+      --with-packages) with_packages=1; shift ;;
+      -*) die "option inconnue: $1" ;;
+      *) src=$1; shift ;;
+    esac
+  done
+
+  [[ -n $src ]] || die "usage: omarchy-shells install <git-url|nom-du-catalogue>"
+
+  # Résolution via le catalogue pour les noms courts.
+  if [[ $src != */* && $src != *:* ]]; then
+    local cname curl cdesc
+    local found=0
+    if [[ -f "$ROOT/catalog.conf" ]]; then
+      while IFS='|' read -r cname curl cdesc; do
+        [[ -z $cname || $cname == \#* ]] && continue
+        if [[ $cname == "$src" ]]; then src=$curl; found=1; break; fi
+      done < "$ROOT/catalog.conf"
+    fi
+    (( found )) || die "inconnu dans le catalogue: $src (voir: omarchy-shells catalog)"
+  fi
+
+  has git || die "git est requis"
+
+  local base
+  base=$(basename "$src" .git)
+  [[ -n $name ]] || name=$base
+  valid_name "$name" || die "nom dérivé invalide: $name (utilise --name)"
+  [[ -n $qs_config ]] || qs_config=$name
+
+  local dir qdir
+  dir=$(variant_dir "$name")
+  qdir="$QS_ROOT/$qs_config"
+
+  if [[ -e $dir ]] && (( ! force )); then
+    die "la variante '$name' existe déjà (--force pour écraser)"
+  fi
+  if [[ -e $qdir ]] && (( ! force )); then
+    die "$qdir existe déjà (--force pour écraser)"
+  fi
+
+  local tmp
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+
+  info "${D}clone $src${R}"
+  local clone_args=(--quiet)
+  case $src in
+    http*|https*|git@*) clone_args+=(--depth=1) ;;
+  esac
+  git clone "${clone_args[@]}" "$src" "$tmp/repo" || die "clone impossible: $src"
+
+  [[ -f "$tmp/repo/shell.qml" ]] || \
+    warn "pas de shell.qml à la racine du dépôt — vérifie que c'est bien une config Quickshell"
+
+  mkdir -p "$QS_ROOT"
+  if [[ -e $qdir ]] && (( force )); then
+    mv "$qdir" "$qdir.bak.$(date +%s)"
+  fi
+  mkdir -p "$qdir"
+  # On copie le contenu, pas le .git, pour que l'utilisateur garde la main.
+  ( shopt -s dotglob nullglob; cp -a "$tmp/repo"/* "$qdir"/ )
+  rm -rf "$qdir/.git"
+  ok "config Quickshell installée → $qdir"
+
+  mkdir -p "$dir"
+  if [[ -d "$tmp/repo/omarchy" ]]; then
+    info "adaptateur omarchy/ trouvé dans le dépôt"
+    cp -a "$tmp/repo/omarchy"/. "$dir"/
+    [[ -f "$dir/manifest.conf" ]] || warn "omarchy/ sans manifest.conf — fragments à compléter"
+  else
+    warn "aucun adaptateur omarchy/ : création d'un manifest minimal (binds à adapter)"
+    cat > "$dir/manifest.conf" <<EOF
+# Généré par omarchy-shells install — à compléter.
+NAME="$name"
+DESC="$name"
+QS_CONFIG="$qs_config"
+LAUNCH="qs -c $qs_config"
+ENV_FILE=""
+POST_SWITCH=""
+PACKAGES=""
+AUR_PACKAGES=""
+GIT="$src"
+EOF
+    [[ -f "$dir/env.lua" ]] || printf '%s\n' "-- Variables d'environnement propres à $name." > "$dir/env.lua"
+    [[ -f "$dir/env.sh" ]] || printf '%s\n' "# Variables exportées au lancement par omarchy-shells." > "$dir/env.sh"
+    [[ -f "$dir/variables.lua" ]] || printf '%s\n' "-- Variables Hyprland propres à $name." > "$dir/variables.lua"
+    [[ -f "$dir/keybinds.lua" ]] || cat > "$dir/keybinds.lua" <<'EOF'
+-- Raccourcis de cette variante.
+-- Les binds par défaut d'Omarchy ciblent le shell ii : décommente et adapte
+-- les hl.unbind(...) / hl.bind(...) au vocabulaire de ta variante
+-- (`omarchy menu keybindings --print` pour lister les binds actuels).
+EOF
+    [[ -f "$dir/execs.lua" ]] || printf '%s\n' "-- Daemons éventuels de $name." > "$dir/execs.lua"
+  fi
+  ok "variante enregistrée → $dir"
+
+  local pkgs aur
+  pkgs=$(mget "$dir" PACKAGES)
+  aur=$(mget "$dir" AUR_PACKAGES)
+  if [[ -n $pkgs || -n $aur ]]; then
+    info ""
+    info "Paquets requis : ${pkgs:-} ${aur:+$aur (AUR)}"
+    if (( with_packages )); then
+      [[ -n $pkgs ]] && omarchy pkg add $pkgs
+      [[ -n $aur  ]] && omarchy pkg aur add $aur
+    else
+      info "${D}relance avec --with-packages pour les installer${R}"
+    fi
+  fi
+
+  info ""
+  info "Pour l'activer : ${B}omarchy-shells use $name${R}"
+}
+
+cmd_remove() {
+  local name=${1-}
+  [[ -n $name ]] || die "usage: omarchy-shells remove <variante>"
+  valid_name "$name" || die "nom invalide"
+  local dir cur
+  dir=$(variant_dir "$name")
+  [[ -d $dir ]] || die "variante inconnue: $name"
+  cur=$(current 2>/dev/null || true)
+  [[ $name == "$cur" ]] && die "'$name' est active — bascule d'abord sur une autre variante"
+
+  local dest qdir
+  dest="$ROOT/.removed/$(date +%Y%m%d-%H%M%S)"
+  qdir=$(qs_dir "$name")   # avant le mv : le manifest n'existe plus après
+  mkdir -p "$dest"
+  mv "$dir" "$dest/$name"
+  ok "variante déplacée → $dest/$name"
+  info "${D}La config Quickshell ($qdir) est conservée. Supprime-la à la main si tu veux.${R}"
+}
+
+cmd_catalog() {
+  [[ -f "$ROOT/catalog.conf" ]] || { info "catalogue vide"; return 0; }
+  printf '%-16s %s\n' "NOM" "DÉPÔT"
+  local n u d
+  while IFS='|' read -r n u d; do
+    [[ -z $n || $n == \#* ]] && continue
+    printf '%-16s %-55s %s\n' "$n" "$u" "$d"
+  done < "$ROOT/catalog.conf"
+}
+
+cmd_help() {
+  cat <<EOF
+${B}omarchy-shells $VERSION${R} — variantes de shell Quickshell pour Omarchy
+
+${B}USAGE${R}
+  omarchy-shells <commande> [options]
+
+${B}COMMANDES${R}
+  list [--json]          Variantes du registre (--json pour le widget)
+  current                Nom de la variante active
+  use <nom> [--no-restart]
+                         Active une variante : shims, reload Hyprland, restart shell
+  next                   Passe à la variante suivante
+  choose                 Sélecteur interactif (fzf / gum / menu numéroté)
+  install <url|nom> [--name N] [--qs-config C] [--force] [--with-packages]
+                         Installe une nouvelle variante (clone + adaptateur omarchy/)
+  remove <nom>           Retire une variante du registre (refuse si active)
+  catalog                Liste les variantes installables connues
+  doctor                 Diagnostic complet (shims, shell.qml, conflits)
+  version | help
+
+${B}FICHIERS${R}
+  registre   $ROOT
+  hypr       $HYPR_CUSTOM/{env,variables,keybinds,execs}.lua  (générés)
+
+${B}EXEMPLES${R}
+  omarchy-shells list
+  omarchy-shells use caelestia
+  omarchy-shells use ii
+  omarchy-shells install caelestia
+  omarchy-shells install https://github.com/user/my-shell --name myshell
+EOF
+}
+
+# ---------------------------------------------------------------- main
+
+main() {
+  local cmd=${1:-help}
+  shift || true
+
+  case $cmd in
+    list)     cmd_list "$@" ;;
+    current)  cmd_current "$@" ;;
+    use)      cmd_use "$@" ;;
+    next)     cmd_next "$@" ;;
+    choose)   cmd_choose "$@" ;;
+    install)  cmd_install "$@" ;;
+    remove)   cmd_remove "$@" ;;
+    catalog)  cmd_catalog "$@" ;;
+    doctor)   cmd_doctor "$@" ;;
+    version|--version|-v) printf '%s\n' "$VERSION" ;;
+    help|--help|-h) cmd_help ;;
+    *) die "commande inconnue: $cmd (essaie: omarchy-shells help)" ;;
+  esac
+}
+
+main "$@"

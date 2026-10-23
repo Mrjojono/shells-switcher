@@ -1,0 +1,2 @@
+-- Points d'extension communs à TOUTES les variantes.
+-- Chargé par les shims générés, donc actif quel que soit le shell.

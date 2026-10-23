@@ -1,0 +1,2 @@
+-- Aucun override : les binds par défaut d'Omarchy ciblent déjà le shell ii
+-- (préfixe global `quickshell:`, IPC `qs -c $qsConfig ipc call`).

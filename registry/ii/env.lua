@@ -1,0 +1,2 @@
+-- Aucune variable d'environnement propre : le shell ii utilise les défauts
+-- d'Omarchy (hyprland/env.lua).

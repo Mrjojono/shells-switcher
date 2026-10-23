@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "joan.shell-switcher",
+  "name": "Shell Switcher",
+  "version": "0.1.0",
+  "author": "joan",
+  "description": "Show the active desktop shell and switch between installed variants.",
+  "license": "MIT",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Shell Switcher",
+    "description": "Affiche la variante de shell active et permet d'en changer",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "showLabel": true
+    },
+    "schema": [
+      {
+        "key": "showLabel",
+        "type": "boolean",
+        "label": "Afficher le nom du shell",
+        "defaultValue": true
+      }
+    ]
+  }
+}

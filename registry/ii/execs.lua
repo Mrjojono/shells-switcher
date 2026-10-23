@@ -1,0 +1,2 @@
+-- Aucun daemon supplémentaire : hyprland/execs.lua lance déjà
+-- `qs -c $qsConfig` (qui vaut "ii") au démarrage de session.
