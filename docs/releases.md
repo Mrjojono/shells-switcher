@@ -5,19 +5,18 @@ teste les branches, les pull requests et les tags `v*`. **Seul le push d’un ta
 de version publie une release.** Le bouton *Run workflow* et les pushes sur
 `main` permettent de tester sans publier.
 
-## Points à lever avant une version stable
+## Contrôles de fiabilité
 
-- **Restauration** : `restore_one` dans `core/src/transaction.rs` supprime la
-  cible avant de lire la sauvegarde. Prévalider toutes les sauvegardes et
-  tester qu’un fichier absent ou corrompu ne fait perdre aucun fichier actif.
-- **Confirmation** : `apply_profile` dans `core/src/engine.rs` recalcule le
-  plan. Lier l’approbation au plan affiché et refuser l’écriture si son
-  contenu change entre l’aperçu et le clic.
-- **Thèmes** : sauvegarder les fichiers du profil avant réécriture et tester
-  l’héritage `parents` avec le même ordre que `core/src/resolver.rs`.
+`core/tests/reliability.rs` couvre les sauvegardes incomplètes ou altérées,
+l’échec d’enregistrement SQLite, les aperçus périmés et la restauration
+des thèmes avec plusieurs parents. `tools/test-switch.sh` simule notamment
+un plantage après le démarrage, une déconnexion et une seconde bascule.
 
-Ces points de revue ne sont pas bloqués automatiquement par le workflow.
-Privilégier une préversion pour les essais.
+Avant une version stable, confirmer sur une session Omarchy de test que le
+retour automatique fonctionne dans les 30 premières secondes et que la
+barre, les raccourcis et le badge **Actif** correspondent au bureau rétabli.
+Mettre à jour les clients de l’API pour transmettre le
+[`plan_id` de l’aperçu](usage.md#6-api-locale-interface-et-client-omarchy).
 
 ## Avant la première publication
 

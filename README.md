@@ -73,12 +73,12 @@ intégrée au binaire.
    distincte. Ne lance que du QML provenant d’une source de confiance.
 3. Pour tes outils, **Sélectionner** choisit le profil utilisé par Apparence
    et Outils, **Aperçu** compare les fichiers et **Appliquer** demande
-   confirmation. Les sauvegardes des fichiers actifs sont dans **Historique**.
-
-> Garde une copie indépendante de tes configurations. Un thème réécrit les
-> fichiers du profil sans sauvegarde automatique. Ne restaure pas une
-> sauvegarde incomplète : la restauration peut supprimer le fichier actif
-> avant de détecter que la copie manque. Voir les [limites connues](docs/releases.md).
+   confirmation. Si le plan change, l’application refuse l’écriture :
+   relance **Aperçu** et vérifie les différences.
+4. Dans **Historique → Sauvegardes**, une ligne **Profil** restaure les
+   fichiers actifs et une ligne **Thème** restaure les fichiers du profil.
+   La restauration vérifie toutes les copies et refuse les fichiers modifiés
+   entre-temps. Conserve aussi une sauvegarde indépendante.
 
 ---
 
@@ -270,8 +270,16 @@ Les dépendances non déclarées et les imports dynamiques ne sont pas tous dét
 Le badge **Actif** nécessite une instance Quickshell dont le fichier de configuration
 et le PID correspondent à une surface Hyprland. La bascule est refusée si la
 session est verrouillée. En cas d’échec au démarrage ou au rechargement, le CLI
-tente de restaurer le bureau précédent et ses fichiers. Il ne surveille pas les
-plantages après la fin de la commande. Tests sans session : `bash tools/test-switch.sh`.
+tente de restaurer le bureau précédent et ses fichiers.
+
+Après une bascule réelle, si le bureau précédent et la session Hyprland sont
+connus, une surveillance de **30 secondes** démarre en arrière-plan. Si le
+nouveau bureau disparaît trois fois de suite des contrôles, le sélecteur
+revérifie la session et tente un seul retour. Un autre bureau visible, une
+nouvelle bascule ou une session verrouillée ou inaccessible annulent le retour.
+Un processus figé mais toujours présent ou un plantage plus tardif ne sont
+pas couverts. Journal : `~/.config/omarchy/shells/.logs/watchdog.log`.
+Tests sans session : `bash tools/test-switch.sh`.
 
 ### Depuis la ligne de commande
 

@@ -34,12 +34,14 @@ case "$cmd" in
       echo "identifiant refusé" >&2
       exit 2
     }
-    approve=false
-    if [ "${3:-}" = "--approve" ]; then
-      approve=true
+    plan_id=${5:-}
+    if [ "${3:-}" != "--approve" ] || [ "${4:-}" != "--plan-id" ] ||
+       [ "${#plan_id}" -ne 64 ] || ! printf '%s' "$plan_id" | grep -Eq '^[0-9a-f]{64}$'; then
+      echo "utilisation : apply <profil> --approve --plan-id <plan_id de preview ou plan>" >&2
+      exit 2
     fi
     method=profile.apply
-    params=$(printf '{"id":"%s","approve":%s}' "$id" "$approve")
+    params=$(printf '{"id":"%s","approve":true,"plan_id":"%s"}' "$id" "$plan_id")
     ;;
   context)
     method=context.list

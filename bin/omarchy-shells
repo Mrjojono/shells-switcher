@@ -348,7 +348,62 @@ cmd_current() {
   printf '%s\n' "$cur"
 }
 
-# Runs in cmd_use's subshell, including on a failed reload or interruption.
+# The random snapshot basename doubles as a generation. Only the lock holder
+# writes it; a second use of the same name must also supersede an old watch.
+watch_current() {
+  [[ -f $ROOT/.switch.lock && $(<"$ROOT/.switch.lock") == "$2" &&
+     -L $ACTIVE_LINK && -d $ACTIVE_LINK && $(readlink "$ACTIVE_LINK") == "$ROOT/$1" ]]
+}
+
+# Absence must be positively confirmed. A failed filtered `list -p`, a layer
+# temporarily disappearing, or another Quickshell surface isn't a crash.
+watch_state() {
+  local instances
+  timeout 2 hyprctl -j locked | jq -e '.locked == false' >/dev/null ||
+    { echo unsafe; return; }
+  # Without --all Quickshell only looks for a configuration named "default".
+  # Some versions return this literal instead of [] even in JSON mode.
+  instances=$(LC_ALL=C.UTF-8 timeout 2 quickshell list --all -j) || return 1
+  [[ $instances != 'No running instances.' ]] || instances='[]'
+  timeout 2 hyprctl -j layers |
+    jq -er --argjson instances "$instances" --argjson pid "$1" --arg file "$2" '
+      select(type == "object" and length > 0 and all(.[]; .levels | type == "object" or type == "array")) |
+      select(all(.[].levels[]; type == "array")) |
+      select($instances | type == "array" and all(.[]; (.pid | type == "number") and (.config_path | type == "string"))) |
+      [.[].levels[][].pid] as $visible |
+      if ($visible | index($pid)) or any($instances[]; .config_path == $file) then "present"
+      elif any($instances[]; .pid as $p | $visible | index($p)) then "other"
+      else "missing" end'
+}
+
+watch_switch() {
+  local target=$1 previous=$2 generation=$3 pid=$4 file state misses=0 deadline=$((SECONDS + 30))
+  valid_name "$target" && valid_name "$previous" && [[ $pid =~ ^[1-9][0-9]*$ &&
+    $generation =~ ^\.switch\.[[:alnum:]]{8}$ && -n ${HYPRLAND_INSTANCE_SIGNATURE-} ]] ||
+    die "surveillance invalide"
+  file=$(realpath "$(qs_dir "$target")/shell.qml")
+  printf '%(%FT%T%z)T Surveillance : %s (retour : %s)\n' -1 "$target" "$previous"
+  while (( SECONDS < deadline )); do
+    sleep 1
+    watch_current "$target" "$generation" || { info "$target : surveillance remplacée"; return; }
+    state=$(watch_state "$pid" "$file") || state=unknown
+    case $state in
+      unsafe) info "$target : session verrouillée ou injoignable"; return ;;
+      other) info "$target : autre bureau visible"; return ;;
+      missing) (( ++misses )) ;;
+      *) misses=0 ;;
+    esac
+    if (( misses >= 3 && SECONDS < deadline )); then
+      info "$target disparu : tentative de retour vers $previous"
+      apply_switch "$previous" 1 "$target" "$generation" "$pid" "$file"
+      ok "Bureau précédent restauré : $previous"
+      return
+    fi
+  done
+  info "$target : fin de surveillance sans restauration"
+}
+
+# Runs in apply_switch's subshell, including on a failed reload or interruption.
 rollback_switch() {
   trap - EXIT INT TERM HUP
   set +e
@@ -363,7 +418,7 @@ rollback_switch() {
     done
     reload_hypr
   fi
-  if (( switching )); then
+  if (( switching )) && [[ -z $watched ]]; then
     stop_shell "$name" >/dev/null 2>&1
     if [[ -n $previous ]] && { visible_pid "$(qs_dir "$previous")" >/dev/null || start_shell "$previous"; }; then
       warn "Bureau précédent restauré : $previous"
@@ -378,7 +433,7 @@ rollback_switch() {
   exit 1
 }
 
-cmd_use() (
+cmd_use() {
   local name="" restart=1
   while [[ $# -gt 0 ]]; do
     case $1 in
@@ -390,21 +445,34 @@ cmd_use() (
 
   [[ -n $name ]] || die "usage: omarchy-shells use <variante> [--no-restart]"
   valid_name "$name" || die "nom invalide: $name"
+  apply_switch "$name" "$restart"
+}
 
-  local dir issues previous snapshot f post changed=0 switching=0
+apply_switch() (
+  local name=$1 restart=$2 watched=${3-} previous="" pid
+  local dir issues snapshot f post state changed=0 switching=0
   dir=$(variant_dir "$name")
   [[ -f "$dir/manifest.conf" ]] || die "variante inconnue: $name (voir: omarchy-shells list)"
 
   umask 077
-  exec 9>"$ROOT/.switch.lock"
+  exec 9>>"$ROOT/.switch.lock"
   flock -n 9 || die "une bascule est déjà en cours"
+  if [[ -n $watched ]]; then
+    watch_current "$watched" "$4" || die "$watched : surveillance remplacée"
+  fi
   issues=$(check_variant "$name")
   [[ -z $issues ]] || die "$issues"
   post=$(mget "$dir" POST_SWITCH)
-  previous=$(current || true)
+  if [[ -z $watched ]]; then
+    previous=$(current || true)
+    if (( restart )) && [[ $previous == "$name" ]]; then
+      : > "$ROOT/.switch.lock"
+      ok "$name déjà visible"
+      return 0
+    fi
+  fi
   if (( restart )); then
-    [[ $previous != "$name" ]] || { ok "$name déjà visible"; return 0; }
-    hyprctl -j locked | jq -e '.locked == false' >/dev/null ||
+    timeout 2 hyprctl -j locked | jq -e '.locked == false' >/dev/null ||
       die "session verrouillée ou état inconnu : bascule refusée"
     if [[ -n $previous && $name != ii ]]; then
       issues=$(check_variant "$previous")
@@ -424,6 +492,13 @@ cmd_use() (
   trap rollback_switch EXIT
   trap 'exit 1' INT TERM HUP
 
+  # Recheck under the switch lock immediately before recovery. Never stop a
+  # newly visible shell or arm another watchdog from the recovery path.
+  if [[ -n $watched ]]; then
+    state=$(watch_state "$5" "$6") && [[ $state == missing ]] && watch_current "$watched" "$4" ||
+      die "restauration annulée : bureau ou session modifié"
+  fi
+  printf '%s\n' "${snapshot##*/}" > "$ROOT/.switch.lock"
   if (( restart )); then
     switching=1
     [[ -z $previous ]] || stop_shell "$previous" || die "arrêt impossible : $previous"
@@ -433,7 +508,7 @@ cmd_use() (
   write_shims "$name" "$dir"
   reload_hypr || die "configuration Hyprland refusée"
   if (( restart )); then
-    visible_pid "$(qs_dir "$name")" >/dev/null || die "bureau perdu après rechargement"
+    pid=$(visible_pid "$(qs_dir "$name")") || die "bureau perdu après rechargement"
     ln -sfnT "$dir" "$ACTIVE_LINK"
     ok "Bureau visible : $name"
   else
@@ -441,9 +516,14 @@ cmd_use() (
   fi
   trap - EXIT INT TERM HUP
   rm -rf -- "$snapshot"
-  if (( restart )) && [[ -n $post ]]; then
+  if (( restart )) && [[ -n $post && -z $watched ]]; then
     info "${D}→ post-switch: $post${R}"
     ( cd "$dir" && bash -lc "$post" ) 9>&- || warn "post-switch a échoué"
+  fi
+  if (( restart )) && [[ -n $previous && -n ${HYPRLAND_INSTANCE_SIGNATURE-} ]]; then
+    # Do not keep the lock, terminal, or the calling UI's output pipes open.
+    setsid -f timeout -k 5 120 bash "$0" _watch "$name" "$previous" "${snapshot##*/}" "$pid" \
+      9>&- </dev/null >>"$ROOT/.logs/watchdog.log" 2>&1 || warn "surveillance non démarrée"
   fi
 
   return 0
@@ -829,6 +909,7 @@ main() {
     list)     cmd_list "$@" ;;
     current)  cmd_current "$@" ;;
     use)      cmd_use "$@" ;;
+    _watch)   watch_switch "$@" ;;
     next)     cmd_next "$@" ;;
     choose)   cmd_choose "$@" ;;
     install)  cmd_install "$@" ;;

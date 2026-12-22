@@ -8,9 +8,10 @@ use crate::adapters::{self, validate_file};
 use crate::diff;
 use crate::error::{Error, Result};
 use crate::id::{check_id, check_semver};
-use crate::manifest::profile::{ProfileDefinition, TokenOverride};
+use crate::manifest::profile::{Presence, ProfileDefinition, TokenOverride};
 use crate::paths::AppPaths;
 use crate::registry;
+use crate::transaction::{sha256_bytes, ApplyPlan, PlannedOperation};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ThemeView {
@@ -30,6 +31,7 @@ pub struct PresetView {
 pub struct ThemeApplyReport {
     pub profile_id: String,
     pub theme_id: String,
+    pub transaction_id: Option<String>,
     pub written: Vec<String>,
     pub unsupported: Vec<String>,
     pub writes_active_files: bool,
@@ -148,22 +150,29 @@ pub fn list_presets(paths: &AppPaths) -> Result<Vec<PresetView>> {
     Ok(out)
 }
 
-pub fn apply_theme(
+pub fn plan_theme(
     paths: &AppPaths,
     profile: &ProfileDefinition,
     theme_id: &str,
     ancestors: &[ProfileDefinition],
-) -> Result<ThemeApplyReport> {
-    let theme = load_theme(&paths.themes_dir().join(theme_id).join("manifest.toml"))?;
+) -> Result<(ApplyPlan, Vec<String>)> {
+    check_id(theme_id, "theme.id")?;
+    let manifest = paths.themes_dir().join(theme_id).join("manifest.toml");
+    let text = fs::read_to_string(&manifest)?;
+    let theme = parse_theme(&text)?;
     if theme.theme.id != theme_id {
         return Err(Error::Manifest("l'identifiant du thème ne correspond pas au dossier".into()));
     }
     let overrides = merged_overrides(ancestors, profile);
-    let mut written = Vec::new();
+    let tokens = theme_tokens(&theme);
+    let mut operations = Vec::new();
     let mut unsupported = Vec::new();
     for component in &profile.components {
+        if component.presence != Presence::Enabled {
+            continue;
+        }
         let represented = representable(&component.adapter);
-        for token in theme_tokens(&theme).keys() {
+        for token in tokens.keys() {
             if !represented.iter().any(|item| item == token) {
                 unsupported.push(format!("{} ne représente pas {token}", component.id));
             }
@@ -176,28 +185,46 @@ pub fn apply_theme(
         };
         let mut values = BTreeMap::new();
         for token in &represented {
-            if let Some(base) = theme_tokens(&theme).get(*token) {
+            if let Some(base) = tokens.get(*token) {
                 values.insert(
                     (*token).to_string(),
                     effective(token, &component.id, base, &overrides),
                 );
             }
         }
-        let body = render_component(&component.adapter, &theme.theme.id, &values);
-        let destination = paths.profile_dir(&profile.id).join(&config.source);
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
+        if values.is_empty() {
+            continue;
         }
-        fs::write(&destination, body)?;
-        written.push(destination.display().to_string());
+        let body = render_component(&component.adapter, &theme.theme.id, &values);
+        let mut destination = paths.profile_dir(&profile.id);
+        for part in Path::new(&config.source).components() {
+            destination.push(part);
+            if destination.is_symlink() {
+                return Err(Error::Manifest(format!("lien refusé dans le profil : {}", destination.display())));
+            }
+        }
+        let before = match fs::read(&destination) {
+            Ok(bytes) if bytes == body.as_bytes() => continue,
+            Ok(bytes) => Some(sha256_bytes(&bytes)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(err.into()),
+        };
+        operations.push(PlannedOperation {
+            component: component.id.clone(),
+            kind: "theme_file".into(),
+            source_path: manifest.display().to_string(),
+            target_path: destination.display().to_string(),
+            expected_source_sha256: Some(sha256_bytes(text.as_bytes())),
+            expected_target_sha256: before,
+            target_link: None,
+            link_destination: None,
+            merged_content: Some(body),
+            reversible: true,
+            blocked: false,
+            detail: theme_id.into(),
+        });
     }
-    Ok(ThemeApplyReport {
-        profile_id: profile.id.clone(),
-        theme_id: theme_id.to_string(),
-        written,
-        unsupported,
-        writes_active_files: false,
-    })
+    Ok((ApplyPlan::new(&profile.id, operations)?, unsupported))
 }
 
 pub fn apply_preset(paths: &AppPaths, profile: &ProfileDefinition, preset_id: &str) -> Result<String> {
@@ -299,8 +326,11 @@ pub fn open_component(
 }
 
 fn load_theme(path: &Path) -> Result<RawThemeFile> {
-    let text = fs::read_to_string(path)?;
-    let theme: RawThemeFile = toml::from_str(&text).map_err(|err| Error::Manifest(err.to_string()))?;
+    parse_theme(&fs::read_to_string(path)?)
+}
+
+fn parse_theme(text: &str) -> Result<RawThemeFile> {
+    let theme: RawThemeFile = toml::from_str(text).map_err(|err| Error::Manifest(err.to_string()))?;
     if theme.schema_version != 1 {
         return Err(Error::UnknownSchema(theme.schema_version));
     }

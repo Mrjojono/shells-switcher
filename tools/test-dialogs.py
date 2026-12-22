@@ -17,17 +17,21 @@ DATA = {
     }],
     "profile.list": [{"id": "base"}, {"id": "minimal"}],
     "profile.inspect": {}, "context.list": [],
-    "profile.plan": {"operations": [{"target_path": "~/.config/starship.toml"}]},
+    "profile.plan": {"plan_id": "current", "operations": [{"target_path": "~/.config/starship.toml"}]},
     "profile.apply": {"transaction_id": "tx1"},
     "theme.list": [{"id": "zen"}],
+    "theme.plan": {"plan_id": "zen-plan", "operations": [{"target_path": "profiles/minimal/kitty.conf"}]},
+    "theme.apply": {"transaction_id": "tx2"},
     "catalog.list": [{"id": "demo"}],
-    "snapshot.list": [{"transaction_id": "tx1", "created_at": "1797940800", "files": 1}],
+    "snapshot.list": [{"transaction_id": "tx2", "created_at": "1797940800", "files": 1,
+                       "kind": "theme", "profile_id": "minimal"}],
     "import.review": {"files": []},
 }
 
 
 def check(page):
     calls = []
+    approvals = []
     held = []
     deferred = {"desktop_shell.use", "profile.diff"}
     errors = []
@@ -40,6 +44,8 @@ def check(page):
             return route.abort()
         method = route.request.post_data_json["method"]
         calls.append(method)
+        if method.endswith(".apply"):
+            approvals.append(route.request.post_data_json["params"])
         if method in deferred:
             held.append(route)
             return
@@ -81,12 +87,16 @@ def check(page):
     for profile in ["minimal", "base"]:
         route = held.pop()
         assert route.request.post_data_json["params"]["id"] == profile
-        route.fulfill(json={"ok": True, "result": {"id": profile, "files": [{
+        route.fulfill(json={"ok": True, "result": {"id": profile, "plan_id": "old", "files": [{
             "relation": "target_missing", "target_path": f"{profile}.toml",
             "component": "prompt.starship", "strategy": "copy",
         }]}})
         expect(page.locator("#profile-preview")).to_contain_text("minimal.toml")
     expect(page.locator("#profile-preview [data-action=ask-apply-system]")).to_have_attribute("data-id", "minimal")
+    page.locator("#profile-preview [data-action=ask-apply-system]").click()
+    expect(dialog).to_contain_text("Aperçu périmé")
+    expect(ok).not_to_be_visible()
+    cancel.click()
     page.locator('[data-action="close-preview"]').click()
     expect(page.locator("#nav-active-name")).to_have_text("base")
     for profile in ["minimal", "base"]:
@@ -116,6 +126,7 @@ def check(page):
     expect(dialog).not_to_be_visible()
     expect(page.locator("#nav-active-name")).to_have_text("minimal")
     assert calls.count("profile.apply") == 1
+    assert approvals == [{"id": "minimal", "approve": True, "plan_id": "current"}]
 
     page.locator('[data-action="toggle-import"]').click()
     page.locator("#import-desktop [name=url]").fill("https://github.com/team/" + "x" * 260)
@@ -133,15 +144,61 @@ def check(page):
         page.locator(f'[data-section="{section}"]').click()
         page.locator(f'[data-action="{action}"]').click()
         expect(ok).to_have_text(label)
+        if section == "appearance":
+            expect(dialog).to_contain_text("profiles/minimal/kitty.conf")
+            cancel.click()
+            assert "theme.apply" not in calls
+            page.locator('[data-action="apply-theme"]').click()
+            ok.click()
+            expect(dialog).not_to_be_visible()
+            expect(page.locator("#flash-slot")).to_contain_text("Sauvegarde disponible")
+            assert approvals[-1] == {"profile": "minimal", "theme": "zen", "approve": True, "plan_id": "zen-plan"}
+            continue
         if section == "history":
             expect(dialog).to_contain_text("déc. 2026")
+            expect(dialog).to_contain_text("avant le changement de thème")
         cancel.click()
     page.locator('[data-tab="snapshots"]').focus()
     page.keyboard.press("ArrowRight")
     expect(page.locator('[data-tab="imports"]')).to_be_focused()
     expect(page.locator("#view-root")).to_contain_text("Aucun import en attente")
-    assert not {"theme.apply", "catalog.import", "snapshot.restore", "desktop_shell.install"}.intersection(calls)
+    assert not {"catalog.import", "snapshot.restore", "desktop_shell.install"}.intersection(calls)
     assert not errors, errors
+
+
+def check_desktop_recovery(page):
+    active = "ii"
+
+    def respond(route):
+        nonlocal active
+        if route.request.url == "http://test.local/":
+            return route.fulfill(path=HTML, content_type="text/html")
+        if route.request.url != "http://test.local/api":
+            return route.abort()
+        method = route.request.post_data_json["method"]
+        if method == "desktop_shell.use":
+            active = "caelestia"
+            result = {"applied": True}
+        elif method == "desktop_shell.list":
+            result = [
+                dict(DATA[method][0], active=active == "caelestia"),
+                {"id": "ii", "name": "Omarchy", "active": active == "ii", "installed": True, "issues": []},
+            ]
+        else:
+            result = DATA[method]
+        route.fulfill(json={"ok": True, "result": result})
+
+    page.clock.install()
+    page.route("**/*", respond)
+    page.goto("http://test.local/")
+    page.locator('[data-action="ask-switch-desktop"][data-id="caelestia"]').click()
+    page.locator("#confirm-ok").click()
+    expect(page.get_by_role("dialog")).not_to_be_visible()
+    expect(page.locator(".desktop-section .sys-card--active")).to_contain_text("Caelestia")
+    active = "ii"
+    page.clock.fast_forward(5500)
+    expect(page.locator("#flash-slot")).to_contain_text("Bureau détecté : Omarchy")
+    expect(page.locator(".desktop-section .sys-card--active")).to_contain_text("Omarchy")
 
 
 with sync_playwright() as pw:
@@ -151,4 +208,6 @@ with sync_playwright() as pw:
         check(page)
         page.close()
         print(f"OK : {width}×{height} ({scheme})")
+    check_desktop_recovery(browser.new_page())
+    print("OK : retour automatique visible sur les cartes")
     browser.close()

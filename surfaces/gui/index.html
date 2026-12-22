@@ -1040,7 +1040,7 @@
        API Client
        ========================================================================= */
     async function api(method, params = {}) {
-      const signal = AbortSignal.timeout(method === 'desktop_shell.install' ? 180000 : 60000);
+      const signal = AbortSignal.timeout(['desktop_shell.install', 'desktop_shell.use'].includes(method) ? 180000 : 60000);
       let json;
       try {
         const res = await fetch('/api', {
@@ -1173,6 +1173,39 @@
         }
       };
     })();
+
+    // Keep the reviewed revision local to this dialog, even if another preview finishes later.
+    function confirmFileChanges({ type, params, preview, onConfirm, ...dialog }) {
+      let planId;
+      openConfirm({
+        ...dialog,
+        prepare: async () => {
+          const plan = await api(`${type}.plan`, params);
+          if (preview && preview.plan_id !== plan.plan_id) {
+            return { title: 'Aperçu périmé', blocked: 'Les fichiers ont changé. Relance l’aperçu avant de confirmer.' };
+          }
+          if (plan.blocked) {
+            return {
+              title: 'Profil bloqué',
+              blocked: 'Corrige ces fichiers avant d’appliquer le profil.',
+              label: 'Problèmes détectés',
+              values: plan.operations.filter(op => op.blocked).map(op => `${op.target_path} : ${op.detail}`)
+            };
+          }
+          if (!plan.operations.length) {
+            return { title: 'Aucun changement', blocked: 'Aucun fichier à modifier.' };
+          }
+          if (!plan.plan_id) throw new Error('Plan incomplet. Mets à jour linux-customizer.');
+          planId = plan.plan_id;
+          return { label: 'Fichiers à modifier', values: plan.operations.map(op => op.target_path) };
+        },
+        onConfirm: async () => {
+          const report = await api(`${type}.apply`, { ...params, approve: true, plan_id: planId });
+          state.previewDiff = null;
+          await onConfirm(report);
+        }
+      });
+    }
 
     function updateNav() {
       const links = document.getElementById('nav-links');
@@ -1583,9 +1616,9 @@
       const tab = state.subtab.history;
       const header = UI.PageHeader({
         title: 'Historique & Sécurité',
-        subtitle: 'Retrouve les fichiers sauvegardés avant l’application d’un profil.',
+        subtitle: 'Restaure les fichiers actifs ou les fichiers d’un profil avant un changement de thème.',
         actions: UI.SubTabs('history', [
-          { id: 'snapshots', label: 'Snapshots' },
+          { id: 'snapshots', label: 'Sauvegardes' },
           { id: 'imports', label: 'Imports en attente' }
         ], tab)
       });
@@ -1600,7 +1633,7 @@
         }));
         const table = UI.DataTable({
           columns: [
-            { label: 'Transaction', key: 'transaction_id', cls: 'mono' },
+            { label: 'Avant modification', render: r => esc(`${r.kind === 'theme' ? 'Thème' : 'Profil'} · ${r.profile_id}`) },
             { label: 'Fichiers', key: 'files' },
             { label: 'Date', key: 'date', cls: 'muted' },
             {
@@ -1610,13 +1643,13 @@
                 variant: 'default',
                 size: 'sm',
                 action: 'ask-restore',
-                data: { tx: r.transaction_id, files: r.files, date: r.date }
+                data: { tx: r.transaction_id, files: r.files, date: r.date, kind: r.kind, profile: r.profile_id }
               })
             }
           ],
           rows: list,
           emptyTitle: 'Aucune sauvegarde pour l’instant',
-          emptySub: 'Une sauvegarde est créée lorsqu’un profil modifie des fichiers.'
+          emptySub: 'Une sauvegarde est créée lorsqu’un profil ou un thème modifie des fichiers.'
         });
         return header + `<div style="margin-top:18px;">${table}</div>`;
       }
@@ -1688,6 +1721,33 @@
     /* =========================================================================
        Delegated Event Handling
        ========================================================================= */
+    // The detached switcher can return to the previous desktop after a successful launch.
+    // Refresh only the cards, never a form or a dialog the user has started editing.
+    function followDesktop(id) {
+      const grid = document.querySelector('.desktop-section .cards-grid');
+      const initialFlash = state.flash;
+      const current = () => grid?.isConnected && state.flash === initialFlash && !document.querySelector('dialog[open]');
+      let remaining = 7;
+      async function check() {
+        if (!current()) return;
+        const shells = await api('desktop_shell.list').catch(() => null);
+        if (!current()) return;
+        const active = shells?.find(shell => shell.active);
+        if (active && active.id !== id) {
+          grid.innerHTML = shells.map(UI.DesktopShellCard).join('');
+          setFlash(`Le bureau « ${id} » n’est plus actif. Bureau détecté : ${active.name || active.id}.`, 'warn');
+          return;
+        }
+        if (--remaining) {
+          setTimeout(check, 5000);
+        } else if (!active) {
+          if (shells) grid.innerHTML = shells.map(UI.DesktopShellCard).join('');
+          setFlash('Bureau non confirmé. Clique sur Revérifier pour actualiser son état.', 'warn');
+        }
+      }
+      setTimeout(check, 5000);
+    }
+
     function confirmImport(id, url) {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id) || id.includes('..') ||
           !/^https:\/\/(github\.com|gitlab\.com|codeberg\.org)\/[\w.-]+\/[\w./-]+$/.test(url)) {
@@ -1787,35 +1847,21 @@
               } finally {
                 await render();
               }
+              followDesktop(id);
             }
           });
         } else if (action === 'ask-apply-system') {
           const id = btn.dataset.id;
           const name = btn.dataset.name || id;
-          openConfirm({
+          confirmFileChanges({
+            type: 'profile', params: { id },
+            preview: state.previewDiff?.id === id ? state.previewDiff : null,
             title: `Appliquer le profil « ${name} » ?`,
             desc: 'Les fichiers concernés seront sauvegardés avant modification. Le bureau Quickshell ne changera pas.',
             okLabel: 'Appliquer le profil',
             progress: 'Sauvegarde et application des fichiers…',
-            prepare: async () => {
-              const plan = await api('profile.plan', { id });
-              if (plan.blocked) {
-                return {
-                  title: 'Profil bloqué',
-                  blocked: 'Corrige ces fichiers avant d’appliquer le profil.',
-                  label: 'Problèmes détectés',
-                  values: plan.operations.filter(op => op.blocked).map(op => `${op.target_path} : ${op.detail}`)
-                };
-              }
-              if (!plan.operations.length) {
-                return { title: 'Aucun changement', blocked: 'Ce profil n’a aucun fichier à modifier.' };
-              }
-              return { label: 'Fichiers à modifier', values: plan.operations.map(op => op.target_path) };
-            },
-            onConfirm: async () => {
-              const report = await api('profile.apply', { id, approve: true });
+            onConfirm: async report => {
               state.selectedProfile = id;
-              state.previewDiff = null;
               setFlash(report.transaction_id
                 ? `Profil « ${name} » appliqué. Sauvegarde disponible dans Historique.`
                 : 'Aucun fichier à modifier.');
@@ -1830,16 +1876,16 @@
         } else if (action === 'apply-theme') {
           const theme = btn.dataset.theme;
           const profile = state.selectedProfile;
-          openConfirm({
+          confirmFileChanges({
+            type: 'theme', params: { profile, theme },
             title: `Appliquer « ${theme} » au profil « ${profile} » ?`,
-            desc: 'Le thème remplacera les fichiers compatibles du profil sans sauvegarde automatique. Les réglages actifs ne changeront pas tout de suite.',
+            desc: 'Les fichiers du profil seront sauvegardés avant leur remplacement. Tu pourras les restaurer dans Historique.',
             okLabel: 'Appliquer le thème',
             progress: 'Mise à jour du profil…',
-            onConfirm: async () => {
-              const report = await api('theme.apply', { profile, theme });
-              state.previewDiff = null;
-              setFlash(report.written.length ? `Thème appliqué au profil « ${profile} ».` : 'Aucun fichier compatible dans ce profil.',
-                report.written.length ? 'ok' : 'warn');
+            onConfirm: async report => {
+              setFlash(report.transaction_id
+                ? `Thème appliqué au profil « ${profile} ». Sauvegarde disponible dans Historique.`
+                : 'Aucun fichier à modifier.');
               await render();
             }
           });
@@ -1864,10 +1910,13 @@
             }
           });
         } else if (action === 'ask-restore') {
-          const { tx, files, date } = btn.dataset;
+          const { tx, files, date, kind, profile } = btn.dataset;
           openConfirm({
             title: `Restaurer ${files} fichier${files === '1' ? '' : 's'} ?`,
-            desc: 'Les fichiers retrouveront leur état précédent. Si un fichier a changé depuis l’application du profil, la restauration sera refusée.',
+            desc: (kind === 'theme'
+              ? `Le profil « ${profile} » retrouvera ses fichiers d’avant le changement de thème.`
+              : `Les fichiers actifs retrouveront leur état avant l’application du profil « ${profile} ».`)
+              + ' Si un fichier a changé ou si la sauvegarde est endommagée, la restauration sera refusée.',
             detailLabel: `Sauvegarde du ${date}`,
             details: [tx],
             okLabel: 'Restaurer',
