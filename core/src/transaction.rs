@@ -27,6 +27,8 @@ pub struct PlannedOperation {
     pub source_path: String,
     pub target_path: String,
     pub expected_target_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged_content: Option<String>,
     pub reversible: bool,
     pub blocked: bool,
     pub detail: String,
@@ -49,6 +51,8 @@ pub fn plan_from_diff(profile_id: &str, files: &[FileDiff]) -> ApplyPlan {
         let blocked = file.blocks_apply || file.validation.status == "invalid";
         let kind = if file.strategy == "symlink" {
             "create_symlink"
+        } else if file.merged_content.is_some() {
+            "merge_file"
         } else if file.relation == "target_missing" {
             "create_file"
         } else {
@@ -60,6 +64,7 @@ pub fn plan_from_diff(profile_id: &str, files: &[FileDiff]) -> ApplyPlan {
             source_path: file.source_path.clone(),
             target_path: file.target_path.clone(),
             expected_target_sha256: fingerprint(Path::new(&file.target_path)).unwrap_or(None),
+            merged_content: file.merged_content.clone(),
             reversible: !blocked,
             blocked,
             detail: if blocked {
@@ -184,13 +189,16 @@ fn apply_one(
             target.display()
         )));
     }
-    let source_bytes = fs::read(source)?;
+    let source_bytes = match &operation.merged_content {
+        Some(content) => content.as_bytes().to_vec(),
+        None => fs::read(source)?,
+    };
     let symlink_target = source.canonicalize()?;
     match operation.kind.as_str() {
         "create_symlink" => {
             replace_with_symlink(target, &symlink_target)?;
         }
-        "create_file" | "replace_file" => {
+        "create_file" | "replace_file" | "merge_file" => {
             write_atomic(target, &source_bytes)?;
         }
         other => return Err(Error::Message(format!("opération inconnue : {other}"))),

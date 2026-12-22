@@ -47,8 +47,8 @@ pub fn known_adapter(adapter: &str) -> bool {
     adapter_has_files(adapter)
 }
 
-pub fn supports_merge(_adapter: &str) -> bool {
-    false
+pub fn supports_merge(adapter: &str) -> bool {
+    matches!(adapter, "prompt.starship" | "terminal.kitty")
 }
 
 pub fn preview_level(_adapter: &str) -> &'static str {

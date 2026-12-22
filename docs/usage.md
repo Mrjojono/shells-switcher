@@ -112,7 +112,7 @@ linux-customizer-omarchy apply dev --approve
 
 ## 7. Limites connues du MVP
 
-- La stratégie `merge` n'est pas implémentée : un conflit de fusion bloque l'application.
+- La stratégie `merge` est prise en charge pour les formats structurés (`prompt.starship` en TOML et `terminal.kitty` en clé-valeur) sur clés disjointes ; tout conflit de valeur ou fichier shell non structuré bloque l'application.
 - La prévisualisation est statique (diff).
 - GPUI et le runtime WASM restent ouverts : les plugins déclarés ne sont pas exécutés.
 - Le paquetage par distribution (PKGBUILD, `.deb`, `.rpm`) et le canal de mise à jour restent à étudier.

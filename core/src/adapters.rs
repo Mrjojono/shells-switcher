@@ -25,6 +25,8 @@ pub struct FileDiff {
     pub blocks_apply: bool,
     pub validation: Validation,
     pub unified_diff: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged_content: Option<String>,
 }
 
 pub fn validate_file(adapter: &str, path: &Path) -> Validation {
@@ -94,27 +96,43 @@ pub fn compare(
             detail: "la source du profil est absente".into(),
         }
     };
-    let (relation, review_required, mut blocks_apply, unified_diff) =
+    let (relation, review_required, mut blocks_apply, unified_diff, merged_content) =
         match (&source_text, &target_text) {
-            (None, _) => ("source_missing".into(), true, true, String::new()),
+            (None, _) => ("source_missing".into(), true, true, String::new(), None),
             (_, Some(None)) | (Some(None), _) => {
-                ("unreadable".into(), true, true, String::new())
+                ("unreadable".into(), true, true, String::new(), None)
             }
-            (Some(_), None) => ("target_missing".into(), true, false, String::new()),
+            (Some(_), None) => ("target_missing".into(), true, false, String::new(), None),
             (Some(Some(source_text)), Some(Some(target_text))) if source_text == target_text => {
-                ("identical".into(), false, false, String::new())
+                ("identical".into(), false, false, String::new(), None)
             }
-            (Some(Some(source_text)), Some(Some(target_text))) if strategy == "merge" => (
-                "merge_conflict".into(),
-                true,
-                true,
-                diff::unified(target_text, source_text),
-            ),
+            (Some(Some(source_text)), Some(Some(target_text))) if strategy == "merge" => {
+                match try_merge(adapter, target_text, source_text) {
+                    Some(Ok(merged)) if merged == *target_text => {
+                        ("identical".into(), false, false, String::new(), None)
+                    }
+                    Some(Ok(merged)) => (
+                        "merged".into(),
+                        true,
+                        false,
+                        diff::unified(target_text, &merged),
+                        Some(merged),
+                    ),
+                    Some(Err(_)) | None => (
+                        "merge_conflict".into(),
+                        true,
+                        true,
+                        diff::unified(target_text, source_text),
+                        None,
+                    ),
+                }
+            }
             (Some(Some(source_text)), Some(Some(target_text))) => (
                 "differs".into(),
                 true,
                 false,
                 diff::unified(target_text, source_text),
+                None,
             ),
         };
     if validation.status == "invalid" {
@@ -130,7 +148,114 @@ pub fn compare(
         blocks_apply,
         validation,
         unified_diff,
+        merged_content,
     })
+}
+
+fn try_merge(adapter: &str, target: &str, source: &str) -> Option<std::result::Result<String, Vec<String>>> {
+    match adapter {
+        "prompt.starship" => Some(merge_starship(target, source)),
+        "terminal.kitty" => Some(merge_kitty(target, source)),
+        _ => None,
+    }
+}
+
+fn merge_starship(target: &str, source: &str) -> std::result::Result<String, Vec<String>> {
+    let mut base: toml::Value = toml::from_str(target).map_err(|err| vec![err.to_string()])?;
+    let incoming: toml::Value = toml::from_str(source).map_err(|err| vec![err.to_string()])?;
+    let mut conflicts = Vec::new();
+    merge_toml_value("", &mut base, incoming, &mut conflicts);
+    if !conflicts.is_empty() {
+        return Err(conflicts);
+    }
+    toml::to_string_pretty(&base).map_err(|err| vec![err.to_string()])
+}
+
+fn merge_toml_value(
+    prefix: &str,
+    base: &mut toml::Value,
+    incoming: toml::Value,
+    conflicts: &mut Vec<String>,
+) {
+    match (base, incoming) {
+        (toml::Value::Table(base_map), toml::Value::Table(incoming_map)) => {
+            for (key, value) in incoming_map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                match base_map.get_mut(&key) {
+                    None => {
+                        base_map.insert(key, value);
+                    }
+                    Some(existing) if existing == &value => {}
+                    Some(existing @ toml::Value::Table(_)) if value.is_table() => {
+                        merge_toml_value(&path, existing, value, conflicts);
+                    }
+                    Some(_) => conflicts.push(path),
+                }
+            }
+        }
+        (existing, incoming) if *existing == incoming => {}
+        _ => conflicts.push(prefix.to_string()),
+    }
+}
+
+fn merge_kitty(target: &str, source: &str) -> std::result::Result<String, Vec<String>> {
+    let mut existing = std::collections::BTreeMap::new();
+    for line in target.lines() {
+        if let Some((key, value)) = parse_kitty_line(line) {
+            existing.insert(key.to_string(), value.to_string());
+        }
+    }
+    let mut additions = Vec::new();
+    let mut conflicts = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = parse_kitty_line(trimmed) else {
+            return Err(vec![format!("ligne Kitty invalide : {trimmed}")]);
+        };
+        match existing.get(key) {
+            None => {
+                existing.insert(key.to_string(), value.to_string());
+                additions.push(format!("{key} {value}"));
+            }
+            Some(current) if current == value => {}
+            Some(_) => conflicts.push(key.to_string()),
+        }
+    }
+    if !conflicts.is_empty() {
+        return Err(conflicts);
+    }
+    let mut out = target.to_string();
+    if !additions.is_empty() {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        for line in additions {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+fn parse_kitty_line(line: &str) -> Option<(&str, &str)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let key = parts.next()?.trim();
+    let value = parts.next()?.trim();
+    if key.is_empty() || value.is_empty() {
+        return None;
+    }
+    Some((key, value))
 }
 
 fn validate_starship(path: &Path, text: &str) -> Validation {
