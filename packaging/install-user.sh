@@ -1,0 +1,31 @@
+#!/bin/sh
+# Installation utilisateur locale de linux-customizer.
+# Aucun privilège root requis. Fonctionne avec ou sans Omarchy.
+set -eu
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+prefix=${PREFIX:-"${HOME}/.local"}
+bindir="${prefix}/bin"
+
+cargo build --release --manifest-path "${repo_root}/core/Cargo.toml"
+
+target_dir=${CARGO_TARGET_DIR:-"${repo_root}/core/target"}
+binary="${target_dir}/release/linux-customizer"
+
+if [ ! -x "${binary}" ]; then
+  echo "binaire introuvable : ${binary}" >&2
+  exit 1
+fi
+
+mkdir -p "${bindir}"
+install -m 0755 "${binary}" "${bindir}/linux-customizer"
+
+if [ -f "${repo_root}/surfaces/omarchy/linux-customizer-omarchy" ]; then
+  install -m 0755 "${repo_root}/surfaces/omarchy/linux-customizer-omarchy" "${bindir}/linux-customizer-omarchy"
+fi
+
+printf 'installé dans %s\n' "${bindir}"
+case ":${PATH}:" in
+  *":${bindir}:"*) ;;
+  *) printf 'ajoutez %s à votre PATH si nécessaire.\n' "${bindir}" ;;
+esac

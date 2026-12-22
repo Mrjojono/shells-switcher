@@ -1,0 +1,54 @@
+#!/bin/sh
+# Client Omarchy. Il transmet une requête à l'API versionnée du moteur.
+# Il ne résout pas les profils et n'écrit rien par lui-même.
+set -eu
+
+bin=${LINUX_CUSTOMIZER:-linux-customizer}
+cmd=${1:-status}
+
+case "$cmd" in
+  status)
+    method=status
+    params='{}'
+    ;;
+  components)
+    method=component.list
+    params='{}'
+    ;;
+  preview|plan)
+    id=${2:?identifiant de profil requis}
+    printf '%s' "$id" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,63}$' || {
+      echo "identifiant refusé" >&2
+      exit 2
+    }
+    if [ "$cmd" = preview ]; then
+      method=profile.diff
+    else
+      method=profile.plan
+    fi
+    params=$(printf '{"id":"%s"}' "$id")
+    ;;
+  apply)
+    id=${2:?identifiant de profil requis}
+    printf '%s' "$id" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,63}$' || {
+      echo "identifiant refusé" >&2
+      exit 2
+    }
+    approve=false
+    if [ "${3:-}" = "--approve" ]; then
+      approve=true
+    fi
+    method=profile.apply
+    params=$(printf '{"id":"%s","approve":%s}' "$id" "$approve")
+    ;;
+  context)
+    method=context.list
+    params='{}'
+    ;;
+  *)
+    echo "commande inconnue : status, components, preview, plan, apply, context" >&2
+    exit 2
+    ;;
+esac
+
+printf '{"api_version":1,"method":"%s","params":%s}\n' "$method" "$params" | "$bin" api

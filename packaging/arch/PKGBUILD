@@ -1,0 +1,40 @@
+# Maintainer: Joan
+pkgname=linux-customizer
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Gestionnaire local de personnalisation Linux (moteur Rust, CLI, API locale et client Omarchy)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/omacom/omarchy-shells"
+license=('MIT')
+depends=('gcc-libs' 'git')
+makedepends=('cargo')
+optdepends=(
+  'bash: validation syntaxique pour shell.bash'
+  'zsh: validation syntaxique pour shell.zsh'
+  'fish: validation syntaxique pour shell.fish'
+  'starship: composant prompt.starship'
+  'kitty: composant terminal.kitty'
+)
+source=()
+sha256sums=()
+
+build() {
+  cd "${startdir}/../.."
+  export CARGO_TARGET_DIR="${srcdir}/target"
+  cargo build --release --locked --manifest-path core/Cargo.toml
+}
+
+check() {
+  cd "${startdir}/../.."
+  export CARGO_TARGET_DIR="${srcdir}/target"
+  cargo test --locked --manifest-path core/Cargo.toml
+}
+
+package() {
+  cd "${startdir}/../.."
+  install -Dm755 "${srcdir}/target/release/linux-customizer" "${pkgdir}/usr/bin/linux-customizer"
+  if [ -f "surfaces/omarchy/linux-customizer-omarchy" ]; then
+    install -Dm755 "surfaces/omarchy/linux-customizer-omarchy" "${pkgdir}/usr/bin/linux-customizer-omarchy"
+  fi
+  install -Dm644 "docs/usage.md" "${pkgdir}/usr/share/doc/${pkgname}/usage.md"
+}
