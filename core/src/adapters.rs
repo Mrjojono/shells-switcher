@@ -67,6 +67,8 @@ pub fn validate_file(adapter: &str, path: &Path) -> Validation {
     match adapter {
         "prompt.starship" => validate_starship(path, &text),
         "terminal.kitty" => validate_kitty(path, &text),
+        "wm.hyprland" => validate_hyprland(path, &text),
+        "bar.waybar" => validate_waybar(path, &text),
         "shell.bash" => syntax_check(path, "bash", "-n"),
         "shell.zsh" => syntax_check(path, "zsh", "-n"),
         "shell.fish" => syntax_check(path, "fish", "-n"),
@@ -156,7 +158,157 @@ fn try_merge(adapter: &str, target: &str, source: &str) -> Option<std::result::R
     match adapter {
         "prompt.starship" => Some(merge_starship(target, source)),
         "terminal.kitty" => Some(merge_kitty(target, source)),
+        "bar.waybar" => Some(merge_waybar(target, source)),
         _ => None,
+    }
+}
+
+fn validate_hyprland(path: &Path, text: &str) -> Validation {
+    let mut depth: i32 = 0;
+    for (index, line) in text.lines().enumerate() {
+        let code = line.split('#').next().unwrap_or("").trim();
+        if code.is_empty() {
+            continue;
+        }
+        if code.ends_with('{') {
+            depth += 1;
+            continue;
+        }
+        if code == "}" {
+            depth -= 1;
+            if depth < 0 {
+                return Validation {
+                    path: path.display().to_string(),
+                    status: "invalid".into(),
+                    detail: format!("ligne {} : accolade fermante inattendue", index + 1),
+                };
+            }
+            continue;
+        }
+        if !code.contains('=') {
+            return Validation {
+                path: path.display().to_string(),
+                status: "invalid".into(),
+                detail: format!("ligne {} : affectation '=' attendue", index + 1),
+            };
+        }
+    }
+    if depth != 0 {
+        return Validation {
+            path: path.display().to_string(),
+            status: "invalid".into(),
+            detail: "accolade non fermée dans hyprland.conf".into(),
+        };
+    }
+    Validation {
+        path: path.display().to_string(),
+        status: "valid".into(),
+        detail: "syntaxe Hyprland lue".into(),
+    }
+}
+
+fn strip_jsonc_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let mut in_string = false;
+        let mut escaped = false;
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let ch = chars[i];
+            if escaped {
+                out.push(ch);
+                escaped = false;
+                i += 1;
+                continue;
+            }
+            if ch == '\\' && in_string {
+                out.push(ch);
+                escaped = true;
+                i += 1;
+                continue;
+            }
+            if ch == '"' {
+                in_string = !in_string;
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+            if !in_string && ch == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+                break;
+            }
+            out.push(ch);
+            i += 1;
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn validate_waybar(path: &Path, text: &str) -> Validation {
+    let cleaned = strip_jsonc_comments(text);
+    match serde_json::from_str::<serde_json::Value>(&cleaned) {
+        Ok(serde_json::Value::Object(_)) => Validation {
+            path: path.display().to_string(),
+            status: "valid".into(),
+            detail: "JSON/JSONC Waybar lu".into(),
+        },
+        Ok(_) => Validation {
+            path: path.display().to_string(),
+            status: "invalid".into(),
+            detail: "la racine Waybar doit être un objet JSON".into(),
+        },
+        Err(err) => Validation {
+            path: path.display().to_string(),
+            status: "invalid".into(),
+            detail: err.to_string(),
+        },
+    }
+}
+
+fn merge_waybar(target: &str, source: &str) -> std::result::Result<String, Vec<String>> {
+    let mut base: serde_json::Value =
+        serde_json::from_str(&strip_jsonc_comments(target)).map_err(|err| vec![err.to_string()])?;
+    let incoming: serde_json::Value =
+        serde_json::from_str(&strip_jsonc_comments(source)).map_err(|err| vec![err.to_string()])?;
+    let mut conflicts = Vec::new();
+    merge_json_value("", &mut base, incoming, &mut conflicts);
+    if !conflicts.is_empty() {
+        return Err(conflicts);
+    }
+    serde_json::to_string_pretty(&base)
+        .map(|text| format!("{text}\n"))
+        .map_err(|err| vec![err.to_string()])
+}
+
+fn merge_json_value(
+    prefix: &str,
+    base: &mut serde_json::Value,
+    incoming: serde_json::Value,
+    conflicts: &mut Vec<String>,
+) {
+    match (base, incoming) {
+        (serde_json::Value::Object(base_map), serde_json::Value::Object(incoming_map)) => {
+            for (key, value) in incoming_map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                match base_map.get_mut(&key) {
+                    None => {
+                        base_map.insert(key, value);
+                    }
+                    Some(existing) if existing == &value => {}
+                    Some(existing @ serde_json::Value::Object(_)) if value.is_object() => {
+                        merge_json_value(&path, existing, value, conflicts);
+                    }
+                    Some(_) => conflicts.push(path),
+                }
+            }
+        }
+        (existing, incoming) if *existing == incoming => {}
+        _ => conflicts.push(prefix.to_string()),
     }
 }
 

@@ -347,6 +347,7 @@ fn representable(adapter: &str) -> Vec<&'static str> {
             "typography.font_family",
         ],
         "prompt.starship" => vec!["colors.background", "colors.text", "colors.primary"],
+        "wm.hyprland" => vec!["colors.primary", "colors.background"],
         _ => Vec::new(),
     }
 }
@@ -397,6 +398,19 @@ fn render_component(adapter: &str, theme_id: &str, values: &BTreeMap<String, Str
             }
             body
         }
+        "wm.hyprland" => {
+            let mut body = format!("# généré depuis le thème {theme_id}\ngeneral {{\n");
+            if let Some(value) = values.get("colors.primary") {
+                let hex = value.trim_start_matches('#');
+                body.push_str(&format!("    col.active_border = rgb({hex})\n"));
+            }
+            if let Some(value) = values.get("colors.background") {
+                let hex = value.trim_start_matches('#');
+                body.push_str(&format!("    col.inactive_border = rgb({hex})\n"));
+            }
+            body.push_str("}\n");
+            body
+        }
         _ => String::new(),
     }
 }
@@ -408,9 +422,9 @@ fn structured_lines(adapter: &str, raw: &str) -> Vec<String> {
             .filter(|line| line.contains('=') && !line.trim_start().starts_with('#'))
             .map(str::to_string)
             .collect(),
-        "terminal.kitty" => raw
+        "terminal.kitty" | "wm.hyprland" | "bar.waybar" => raw
             .lines()
-            .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+            .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#') && !line.trim_start().starts_with("//"))
             .map(str::to_string)
             .collect(),
         _ => Vec::new(),

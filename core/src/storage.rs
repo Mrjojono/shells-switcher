@@ -58,6 +58,13 @@ impl Store {
                 "schéma de base {user_version} refusé : seules les versions 1 à 4 sont connues"
             )));
         }
+        for builtin in registry::BUILTINS {
+            conn.execute(
+                "INSERT OR IGNORE INTO component (id, origin, plugin_id) VALUES (?1, 'builtin', NULL)",
+                params![builtin.id],
+            )
+            .map_err(db)?;
+        }
         Ok(Self { conn })
     }
 

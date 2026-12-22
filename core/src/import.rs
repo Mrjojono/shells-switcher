@@ -361,6 +361,9 @@ fn component_for(path: &Path) -> Option<String> {
         "config.fish" => "shell.fish",
         "starship.toml" => "prompt.starship",
         "kitty.conf" => "terminal.kitty",
+        "hyprland.conf" => "wm.hyprland",
+        "config.jsonc" if path.to_string_lossy().contains("waybar") => "bar.waybar",
+        "waybar.jsonc" => "bar.waybar",
         _ => return None,
     };
     Some(component.to_string())
@@ -373,6 +376,8 @@ fn target_for(component: &str) -> &'static str {
         "shell.fish" => "~/.config/fish/config.fish",
         "prompt.starship" => "~/.config/starship.toml",
         "terminal.kitty" => "~/.config/kitty/kitty.conf",
+        "wm.hyprland" => "~/.config/hypr/hyprland.conf",
+        "bar.waybar" => "~/.config/waybar/config.jsonc",
         _ => "~/.config/linux-customizer-unknown",
     }
 }

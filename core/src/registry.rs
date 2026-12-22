@@ -37,6 +37,18 @@ pub const BUILTINS: &[BuiltinComponent] = &[
         bins: &["kitty"],
         config_from_home: &[".config/kitty/kitty.conf"],
     },
+    BuiltinComponent {
+        id: "wm.hyprland",
+        adapter: "wm.hyprland",
+        bins: &["Hyprland", "hyprctl"],
+        config_from_home: &[".config/hypr/hyprland.conf"],
+    },
+    BuiltinComponent {
+        id: "bar.waybar",
+        adapter: "bar.waybar",
+        bins: &["waybar"],
+        config_from_home: &[".config/waybar/config.jsonc", ".config/waybar/config"],
+    },
 ];
 
 pub fn adapter_has_files(adapter: &str) -> bool {
@@ -48,7 +60,7 @@ pub fn known_adapter(adapter: &str) -> bool {
 }
 
 pub fn supports_merge(adapter: &str) -> bool {
-    matches!(adapter, "prompt.starship" | "terminal.kitty")
+    matches!(adapter, "prompt.starship" | "terminal.kitty" | "bar.waybar")
 }
 
 pub fn preview_level(_adapter: &str) -> &'static str {
@@ -57,7 +69,7 @@ pub fn preview_level(_adapter: &str) -> &'static str {
 
 pub fn studio_modes(adapter: &str) -> &'static [&'static str] {
     match adapter {
-        "prompt.starship" | "terminal.kitty" => &["raw", "structured"],
+        "prompt.starship" | "terminal.kitty" | "wm.hyprland" | "bar.waybar" => &["raw", "structured"],
         _ => &["raw"],
     }
 }

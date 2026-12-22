@@ -28,6 +28,73 @@ pub struct KeyReport {
     pub writes_active_files: bool,
 }
 
+pub fn report_with_home(home: &std::path::Path) -> KeyReport {
+    let mut bindings = declared();
+    bindings.extend(extract_hyprland(&home.join(".config/hypr/hyprland.conf")));
+    let findings = classify(&bindings);
+    let proposal = findings
+        .iter()
+        .filter(|finding| finding.class == "conflit réel" || finding.class == "conflit potentiel")
+        .map(|finding| {
+            format!(
+                "proposition : retirer {} ou {}, combinaison {}",
+                finding.left, finding.right, finding.combo
+            )
+        })
+        .collect();
+    KeyReport {
+        bindings,
+        findings,
+        proposal,
+        writes_active_files: false,
+    }
+}
+
+pub fn extract_hyprland(path: &std::path::Path) -> Vec<StoredBinding> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let code = line.split('#').next().unwrap_or("").trim();
+        let Some(rest) = code.strip_prefix("bind") else {
+            continue;
+        };
+        let Some((_, rhs)) = rest.split_once('=') else {
+            continue;
+        };
+        let parts: Vec<&str> = rhs.split(',').map(str::trim).collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let mods = parts[0]
+            .split_whitespace()
+            .map(|token| match token.to_ascii_uppercase().as_str() {
+                "SUPER" | "$MAINMOD" => "super",
+                "CTRL" | "CONTROL" => "ctrl",
+                "SHIFT" => "shift",
+                "ALT" => "alt",
+                _ => token,
+            })
+            .collect::<Vec<_>>()
+            .join("+");
+        let combo = if mods.is_empty() {
+            parts[1].to_ascii_lowercase()
+        } else {
+            format!("{mods}+{}", parts[1].to_ascii_lowercase())
+        };
+        let action = parts[2..].join(", ");
+        out.push(binding(
+            &format!("hyprland.line.{}", index + 1),
+            "wm.hyprland",
+            &combo,
+            &action,
+            "compositor",
+        ));
+    }
+    out
+}
+
 pub fn report() -> KeyReport {
     let bindings = declared();
     let findings = classify(&bindings);

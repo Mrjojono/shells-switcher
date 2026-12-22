@@ -414,7 +414,7 @@ impl Engine {
     }
 
     pub fn key_report(&self) -> Result<keys::KeyReport> {
-        let report = keys::report();
+        let report = keys::report_with_home(&self.paths.home);
         self.store.replace_keybindings(&report.bindings)?;
         Ok(report)
     }
