@@ -154,6 +154,20 @@ fn dispatch(engine: &Engine, method: &str, params: &Value) -> Result<Value> {
         }
         "catalog.list" => json_ok(engine.catalog_list(optional_str(params, "query").as_deref())?),
         "catalog.import" => json_ok(engine.catalog_import(&required_str(params, "id")?)?),
+        "desktop_shell.list" => json_ok(engine.list_desktop_shells()?),
+        "desktop_shell.use" => {
+            let restart = params.get("restart").and_then(Value::as_bool).unwrap_or(true);
+            let report = engine.switch_desktop_shell(
+                &required_str(params, "id")?,
+                flag(params, "approve"),
+                restart,
+            )?;
+            if report.applied {
+                json_ok(report)
+            } else {
+                Err(Error::Message(report.reason))
+            }
+        }
         "" => Err(Error::Message("méthode absente".into())),
         other => Err(Error::Message(format!("méthode inconnue : {other}"))),
     }

@@ -883,6 +883,49 @@
         return `<pre class="ui-diff">${html}</pre>`;
       },
 
+      DesktopShellCard(shell) {
+        const statusBadge = shell.active
+          ? UI.Badge('Actif en direct', 'ok', true)
+          : shell.installed
+            ? UI.Badge('Installé', 'neutral', true)
+            : UI.Badge('Non installé', 'warn');
+
+        return `
+          <article class="sys-card${shell.active ? ' sys-card--active' : ''}">
+            <div>
+              <div class="sys-card-top">
+                <div>
+                  <h2 class="sys-card-title">${esc(shell.name || shell.id)}</h2>
+                  <div class="sys-card-id">${esc(shell.id)} · ${esc(shell.launch)}</div>
+                </div>
+                ${statusBadge}
+              </div>
+              <p class="muted" style="margin:12px 0 0; font-size:13px;">${esc(shell.description || 'Variante Quickshell pour Hyprland.')}</p>
+            </div>
+            <div class="sys-card-footer">
+              <div class="sys-card-actions">
+                ${UI.Button({
+                  label: 'Shims seuls',
+                  variant: 'default',
+                  size: 'sm',
+                  action: 'ask-switch-desktop',
+                  data: { id: shell.id, name: shell.name || shell.id, restart: 'false' },
+                  disabled: !shell.installed
+                })}
+                ${UI.Button({
+                  label: shell.active ? 'Relancer' : 'Basculer le bureau',
+                  variant: 'primary',
+                  size: 'sm',
+                  action: 'ask-switch-desktop',
+                  data: { id: shell.id, name: shell.name || shell.id, restart: 'true' },
+                  disabled: !shell.installed
+                })}
+              </div>
+            </div>
+          </article>
+        `;
+      },
+
       SystemCard({ profile, detail, isActive }) {
         const comps = (detail && Array.isArray(detail.components)) ? detail.components : [];
         const version = detail && detail.profile && detail.profile.version ? `v${detail.profile.version}` : '';
@@ -992,8 +1035,9 @@
        Section Views
        ========================================================================= */
     async function renderSystems() {
-      const [status, profiles, contexts] = await Promise.all([
+      const [status, desktopShells, profiles, contexts] = await Promise.all([
         api('status'),
+        api('desktop_shell.list').catch(() => []),
         api('profile.list'),
         api('context.list').catch(() => [])
       ]);
@@ -1015,6 +1059,18 @@
           <span class="meta-item">${UI.Badge('Aucune écriture silencieuse', 'ok', true)}</span>
         </div>
       `;
+
+      const desktopSection = desktopShells.length ? `
+        <section style="margin-top:22px;">
+          <div style="margin-bottom:12px;">
+            <h2 style="margin:0; font-size:16px; font-weight:600; letter-spacing:-0.01em;">Interface de bureau (Quickshell en direct)</h2>
+            <p class="muted" style="margin:3px 0 0; font-size:12px;">Change vraiment ta barre, ton launcher, tes notifications et tes raccourcis Hyprland en direct.</p>
+          </div>
+          <div class="cards-grid">
+            ${desktopShells.map((s) => UI.DesktopShellCard(s)).join('')}
+          </div>
+        </section>
+      ` : '';
 
       const createCard = state.showCreateForm ? `
         <article class="sys-card sys-card--new">
@@ -1123,11 +1179,18 @@
       return `
         ${UI.PageHeader({
           title: 'Tes systèmes',
-          subtitle: 'Clique sur une carte pour prévisualiser les changements ou basculer vers un autre environnement.',
+          subtitle: 'Bascule ton interface de bureau en direct (Quickshell) ou tes profils de configuration terminal/outils.',
           actions: UI.Button({ label: 'Rafraîchir', variant: 'ghost', size: 'sm', action: 'refresh' })
         })}
         <div style="margin-top:16px;">${metaStrip}</div>
-        <div style="margin-top:18px;">${cardsHtml}</div>
+        ${desktopSection}
+        <section style="margin-top:24px;">
+          <div style="margin-bottom:12px;">
+            <h2 style="margin:0; font-size:16px; font-weight:600; letter-spacing:-0.01em;">Profils de configuration (terminal & outils)</h2>
+            <p class="muted" style="margin:3px 0 0; font-size:12px;">Starship, Kitty, zsh, bash, Hyprland/Waybar — avec diff avant application et sauvegarde automatique.</p>
+          </div>
+          ${cardsHtml}
+        </section>
         ${previewPanel}
         ${contextsPanel}
       `;
@@ -1478,6 +1541,29 @@
           state.previewProfileId = null;
           state.previewDiff = null;
           await render();
+        } else if (action === 'ask-switch-desktop') {
+          const id = btn.dataset.id;
+          const name = btn.dataset.name || id;
+          const restart = btn.dataset.restart !== 'false';
+          openConfirm({
+            title: restart
+              ? `Basculer le bureau en direct vers « ${name} » ?`
+              : `Écrire uniquement les shims Hyprland pour « ${name} » ?`,
+            desc: restart
+              ? 'Sauvegarde des shims Hyprland, rechargement de Hyprland et démarrage immédiat du nouveau shell Quickshell.'
+              : 'Met à jour les shims Hyprland sans redémarrer ton shell Quickshell actuel (--no-restart).',
+            okLabel: restart ? 'Basculer maintenant' : 'Écrire les shims',
+            onConfirm: async () => {
+              const res = await api('desktop_shell.use', { id, approve: true, restart });
+              setFlash(
+                restart
+                  ? `Bureau basculé vers « ${name} » en direct.${res.output ? ` (${res.output.split('\n')[0]})` : ''}`
+                  : `Shims Hyprland mis à jour pour « ${name} » (sans redémarrage).`,
+                'ok'
+              );
+              await render();
+            }
+          });
         } else if (action === 'ask-apply-system') {
           const id = btn.dataset.id;
           const name = btn.dataset.name || id;

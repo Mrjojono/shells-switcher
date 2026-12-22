@@ -443,6 +443,19 @@ impl Engine {
         catalog::import_entry(&self.paths, id)
     }
 
+    pub fn list_desktop_shells(&self) -> Result<Vec<crate::desktop_shells::DesktopShell>> {
+        crate::desktop_shells::list_desktop_shells(&self.paths)
+    }
+
+    pub fn switch_desktop_shell(
+        &self,
+        id: &str,
+        approve: bool,
+        restart: bool,
+    ) -> Result<crate::desktop_shells::DesktopShellSwitchReport> {
+        crate::desktop_shells::switch_desktop_shell(&self.paths, id, approve, restart)
+    }
+
     pub fn register_plugin(&self, manifest: &Path) -> Result<String> {
         plugins::register(&self.paths, &self.store, manifest)
     }

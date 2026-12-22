@@ -5,6 +5,7 @@ pub mod api;
 mod adapters;
 mod catalog;
 mod context;
+mod desktop_shells;
 pub mod keys;
 mod plugins;
 mod pull;
@@ -24,6 +25,7 @@ mod studio;
 mod transaction;
 
 pub use adapters::FileDiff;
+pub use desktop_shells::{DesktopShell, DesktopShellSwitchReport};
 pub use engine::{ApplyReport, ComponentReport, Engine, ProfileDiff, ProfileSummary, Status};
 pub use transaction::ApplyPlan;
 pub use export::ExportReport;
