@@ -1,0 +1,93 @@
+# Publier Shells Switcher
+
+La [CI](https://github.com/Mrjojono/shells-switcher/actions/workflows/ci.yml)
+teste les branches, les pull requests et les tags `v*`. **Seul le push d’un tag
+de version publie une release.** Le bouton *Run workflow* et les pushes sur
+`main` permettent de tester sans publier.
+
+## Points à lever avant une version stable
+
+- **Restauration** : `restore_one` dans `core/src/transaction.rs` supprime la
+  cible avant de lire la sauvegarde. Prévalider toutes les sauvegardes et
+  tester qu’un fichier absent ou corrompu ne fait perdre aucun fichier actif.
+- **Confirmation** : `apply_profile` dans `core/src/engine.rs` recalcule le
+  plan. Lier l’approbation au plan affiché et refuser l’écriture si son
+  contenu change entre l’aperçu et le clic.
+- **Thèmes** : sauvegarder les fichiers du profil avant réécriture et tester
+  l’héritage `parents` avec le même ordre que `core/src/resolver.rs`.
+
+Ces points de revue ne sont pas bloqués automatiquement par le workflow.
+Privilégier une préversion pour les essais.
+
+## Avant la première publication
+
+1. Fusionner le workflow dans `main`. Vérifier dans **Settings → Actions**
+   que les actions officielles GitHub sont autorisées et que le job de
+   publication peut demander `contents: write`. Aucun jeton personnel à ajouter.
+2. Protéger `main` et les tags `v*` dans **Settings → Rules → Rulesets**.
+   Réserver la création des tags aux responsables des releases ; interdire
+   leur modification et leur suppression. Le workflow seul n’impose pas que
+   le commit tagué appartienne à `main`.
+3. Exiger les deux jobs de test pour les pull requests. Ne pas exiger le job
+   de publication, ignoré hors push de tag.
+
+## Vérifier une version
+
+La version provient de `core/Cargo.toml` et se lit avec
+`linux-customizer --version`. Pour la changer, modifier `package.version`,
+exécuter `cargo check --manifest-path core/Cargo.toml`, puis inclure
+`core/Cargo.lock` dans le même changement. Pour une version stable, aligner
+aussi `pkgver` dans `packaging/arch/PKGBUILD` et remettre `pkgrel` à `1`.
+Le paquet Arch reste une construction locale indépendante.
+
+Depuis la racine sur Linux x86-64 avec Rust stable, un compilateur C, Git,
+Bash, jq, Python 3, tar et les utilitaires GNU :
+
+```bash
+cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path core/Cargo.toml
+bash tools/test-switch.sh
+# Avec uv et Chromium installés :
+uv run --no-project --with playwright==1.66.1 python tools/test-dialogs.py
+bash packaging/release.sh
+# Remplacer la version si nécessaire.
+bash tools/test-release.sh dist/shells-switcher-v0.1.0-linux-x86_64.tar.gz
+```
+
+La CI utilise Ubuntu 24.04 et conserve l’archive testée pendant 7 jours dans
+**Actions → exécution → Artifacts → linux-x86_64**. Le test extrait l’archive
+dans un `HOME` temporaire, installe les deux outils, contrôle leur API et le
+registre, puis teste la réinstallation et le retrait du sélecteur.
+
+**Contrôle manuel avant de taguer** : sur une session Omarchy de test, installer
+l’archive du commit candidat. Vérifier `omarchy-shells doctor`, la sélection
+du profil et l’annulation d’une confirmation. Avec une deuxième variante
+compatible, vérifier l’aller-retour depuis `ii`, la barre, les raccourcis,
+les notifications et `hyprctl configerrors`. Les simulations CI ne vérifient
+ni les modules Qt de la machine ni l’affichage réel sous Hyprland.
+
+## Déclencher la publication
+
+Sur un `main` propre et testé, après fusion, par exemple pour `0.1.0` :
+
+```bash
+git switch main
+git pull --ff-only origin main
+git tag -a v0.1.0 -m "Shells Switcher v0.1.0"
+git push origin refs/tags/v0.1.0
+```
+
+Le tag doit être exactement `v` suivi de la version Cargo. Pour une préversion,
+utiliser par exemple `0.1.0-rc.1` dans Cargo et `v0.1.0-rc.1` comme tag :
+GitHub la marque comme préversion, sans remplacer la dernière version stable.
+
+Les deux jobs doivent réussir. Le job de publication récupère l’archive
+testée sans recompiler, contrôle son SHA-256 et le commit du tag, puis crée
+la [release](https://github.com/Mrjojono/shells-switcher/releases) avec notes
+automatiques, archive `.tar.gz` et somme `.tar.gz.sha256`. La somme sert à
+vérifier l’intégrité du téléchargement ; ce n’est pas une signature.
+
+En cas d’échec transitoire, relancer les jobs en échec depuis **Actions**.
+Vérifier au préalable qu’aucune release ni aucun brouillon pour le même tag
+n’existe déjà. Si le code doit changer, corriger via une pull request puis
+publier une nouvelle version ; ne pas déplacer un tag publié.

@@ -73,9 +73,17 @@ else
 fi
 
 step "Registre de variantes"
-run mkdir -p "$DEST_REG"
-run cp -a "$SRC_DIR/registry/common" "$DEST_REG/"
-run cp -a "$SRC_DIR/registry/catalog.conf" "$DEST_REG/"
+run mkdir -p "$DEST_REG/common"
+for src in "$SRC_DIR"/registry/common/*.lua "$SRC_DIR/registry/catalog.conf"; do
+  dest="$DEST_REG/${src#"$SRC_DIR/registry/"}"
+  if [[ -e $dest ]] && ! (( FORCE )); then
+    if ! cmp -s "$src" "$dest"; then
+      warn "$dest conservé — compare avec $src pour intégrer les nouveautés"
+    fi
+    continue
+  fi
+  run cp -a "$src" "$dest"
+done
 
 if [[ -f "$DEST_REG/personal.lua" ]]; then
   info "${D}personal.lua conservé (le tien)${R}"
@@ -91,7 +99,8 @@ for variant in "$SRC_DIR"/registry/*/; do
     warn "variante '$name' déjà présente — conservée (--force pour écraser)"
     continue
   fi
-  run cp -a "$variant" "$DEST_REG/$name"
+  run mkdir -p "$DEST_REG/$name"
+  run cp -a "$variant." "$DEST_REG/$name/"
   ok "variante $name"
 done
 

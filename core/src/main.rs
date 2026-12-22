@@ -6,6 +6,7 @@ use linux_customizer::{Engine, Result};
 #[derive(Parser)]
 #[command(
     name = "linux-customizer",
+    version,
     about = "Moteur de personnalisation Linux. L'application des fichiers exige --approve."
 )]
 struct Cli {

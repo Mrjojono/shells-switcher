@@ -1,12 +1,84 @@
-# omarchy-shells
+# Shells Switcher
 
-Bascule entre plusieurs **shells Quickshell** sur Omarchy (Caelestia, le shell
-natif d’Omarchy et les variantes que tu installeras), sans réécrire ta config à la main à
-chaque fois.
+[![CI](https://github.com/Mrjojono/shells-switcher/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mrjojono/shells-switcher/actions/workflows/ci.yml)
+[Versions](https://github.com/Mrjojono/shells-switcher/releases) ·
+[Guide des profils](docs/usage.md) · [Publier une version](docs/releases.md)
 
-> Statut : projet prêt à tester. Rien n'est activé tant que tu ne lances pas
-> `omarchy-shells use <nom>`. Ta config actuelle est sauvegardée avant la
-> première bascule.
+Change de bureau Quickshell sur **Omarchy** et gère tes configurations Linux
+depuis une interface locale ou le terminal. Le projet est en phase de test.
+
+- **Bureau** : `omarchy-shells` bascule la barre, le lanceur, les notifications
+  et les raccourcis Hyprland. `ii` désigne le bureau natif d’Omarchy 4.6.1.
+- **Profil** : `linux-customizer` gère les fichiers de Bash, Zsh, Fish, Starship,
+  Kitty, Hyprland et Waybar. Appliquer un profil ne lance pas un autre bureau.
+
+L’installation n’active aucun bureau. Le registre fournit les adaptateurs
+Omarchy et Caelestia, pas les sources ni les dépendances de Caelestia.
+
+## Démarrage rapide
+
+Pour la bascule : Omarchy avec Hyprland, Quickshell (`quickshell` et `qs`),
+Bash, `jq`, Git, `pacman`, GNU coreutils et util-linux. Python 3 ajoute
+l’entrée du menu. Le moteur de profils peut fonctionner seul, sans Omarchy.
+Les commandes suivantes s’exécutent **sans `sudo`**.
+
+### Depuis une release Linux x86-64
+
+Télécharge le `.tar.gz` **et** le `.tar.gz.sha256` de la même
+[release](https://github.com/Mrjojono/shells-switcher/releases).
+Choisis l’archive `shells-switcher-v…-linux-x86_64`, pas « Source code ».
+Si aucune version n’a encore été publiée, utilise les sources ci-dessous.
+
+```bash
+# Depuis le dossier des téléchargements, adapte la version.
+archive=shells-switcher-v0.1.0-linux-x86_64.tar.gz
+sha256sum --check "$archive.sha256" && tar -xzf "$archive"
+cd "${archive%.tar.gz}"
+./install.sh --dry-run
+./install.sh
+sh packaging/install-user.sh
+```
+
+Le binaire précompilé cible Linux GNU x86-64 (construction sur Ubuntu 24.04).
+Pas besoin de Rust. En cas d’incompatibilité avec la glibc locale, compile
+depuis les sources.
+
+### Depuis les sources
+
+Avec Rust stable, Cargo et un compilateur C pour le moteur :
+
+```bash
+git clone https://github.com/Mrjojono/shells-switcher.git
+cd shells-switcher
+./install.sh --dry-run
+./install.sh                  # sélecteur, registre, widget et menu
+sh packaging/install-user.sh  # moteur Rust et interface intégrée
+```
+
+### Ouvrir l’interface
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+linux-customizer --version
+linux-customizer ui
+```
+
+Ouvre l’adresse `http://127.0.0.1:…` affichée dans le terminal. Arrête le
+serveur avec `Ctrl+C`. Après une mise à jour, relance-le : la page est
+intégrée au binaire.
+
+1. Dans **Systèmes → Bureaux Quickshell**, vérifie le badge **Actif**.
+   Clique sur **Installer** ou **Ajouter par lien**, puis **Revérifier**.
+2. Résous les dépendances signalées. **Activer** demande une confirmation
+   distincte. Ne lance que du QML provenant d’une source de confiance.
+3. Pour tes outils, **Sélectionner** choisit le profil utilisé par Apparence
+   et Outils, **Aperçu** compare les fichiers et **Appliquer** demande
+   confirmation. Les sauvegardes des fichiers actifs sont dans **Historique**.
+
+> Garde une copie indépendante de tes configurations. Un thème réécrit les
+> fichiers du profil sans sauvegarde automatique. Ne restaure pas une
+> sauvegarde incomplète : la restauration peut supprimer le fichier actif
+> avant de détecter que la copie manque. Voir les [limites connues](docs/releases.md).
 
 ---
 
@@ -24,29 +96,35 @@ Sur Omarchy, changer de shell ne consiste pas seulement à lancer un autre
 5. arrêter uniquement le bureau concerné via Quickshell, vérifier que son
    remplaçant affiche une surface Hyprland stable et revenir en arrière en cas d’échec.
 
-Tout ça est factorisé dans un **registre de variantes** et trois fichiers
+Tout ça est factorisé dans un **registre de variantes** et quatre fichiers
 générés.
 
 ---
 
-## Installation
+## Mise à jour et désinstallation
 
-```bash
-cd ~/Projects/omarchy-shells
-./install.sh --dry-run     # montre tout ce qui serait fait
-./install.sh               # CLI + registre + widget + entrée de menu
-```
-
-Ce que ça installe :
+Les deux scripts installent par défaut :
 
 | Chemin | Rôle |
 |---|---|
 | `~/.local/bin/omarchy-shells` | le CLI |
+| `~/.local/bin/linux-customizer` | moteur, API et interface locale |
+| `~/.local/bin/linux-customizer-omarchy` | client du moteur |
 | `~/.config/omarchy/shells/` | registre : variantes, fragments, sauvegardes |
 | `~/.config/omarchy/plugins/joan.shell-switcher/` | widget de barre |
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | entrée « Style → Desktop Shell » |
 
 **Aucune modification** de `~/.config/hypr/custom/*` à l'installation.
+
+Pour mettre à jour, relance les deux scripts depuis la nouvelle archive ou
+les sources à jour. Les variantes, `common/*.lua`, `catalog.conf` et
+`personal.lua` existants sont conservés par défaut. Compare les fichiers
+signalés avec la nouvelle version. `./install.sh --force` remplace les
+fichiers fournis, sauf `personal.lua` : sauvegarde tes adaptations avant.
+
+`./uninstall.sh --dry-run` puis `./uninstall.sh` retirent le sélecteur, le
+widget et le menu, mais laissent le registre, les sauvegardes, les fichiers
+Hyprland et les deux commandes `linux-customizer` et `linux-customizer-omarchy`.
 
 ---
 
@@ -56,7 +134,8 @@ Ce que ça installe :
 omarchy-shells list
 omarchy-shells doctor
 
-# écrit les shims + recharge Hyprland, mais NE TOUCHE PAS au shell en cours
+# Seulement si Caelestia et ses dépendances sont déjà installés :
+# écrit les shims et recharge Hyprland, sans redémarrer le shell
 omarchy-shells use caelestia --no-restart
 
 # bascule réelle (barre et fond peuvent disparaître pendant la transition)
@@ -266,10 +345,10 @@ GIT="https://github.com/caelestia-dots/shell"
 
 ## Dépannage
 
-**Deux barres / deux daemons de notification**
+**Deux barres / deux services de notification**
 ```bash
 pgrep -a -x qs
-omarchy-shells use "$(omarchy-shells current)"
+omarchy-shells list --json
 ```
 
 **Le shell ne démarre pas**
@@ -290,3 +369,11 @@ omarchy plugin list | grep shell-switcher
 omarchy plugin enable joan.shell-switcher
 omarchy bar move joan.shell-switcher --section right
 ```
+
+## Développement et publication
+
+La [CI](https://github.com/Mrjojono/shells-switcher/actions/workflows/ci.yml) exécute Clippy, les tests Rust, les bascules
+simulées, les tests Chromium et une installation isolée de l’archive.
+Les branches et pull requests ne publient rien. Un tag `vX.Y.Z` correspondant
+à la version Cargo déclenche la publication après réussite des contrôles.
+Voir la [procédure de validation et de publication](docs/releases.md).

@@ -7,10 +7,14 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 prefix=${PREFIX:-"${HOME}/.local"}
 bindir="${prefix}/bin"
 
-cargo build --release --manifest-path "${repo_root}/core/Cargo.toml"
-
-target_dir=${CARGO_TARGET_DIR:-"${repo_root}/core/target"}
-binary="${target_dir}/release/linux-customizer"
+if [ -f "${repo_root}/core/Cargo.toml" ]; then
+  cargo build --release --locked --manifest-path "${repo_root}/core/Cargo.toml"
+  target_dir=${CARGO_TARGET_DIR:-"${repo_root}/core/target"}
+  binary="${target_dir}/release/linux-customizer"
+else
+  # L'archive GitHub contient le binaire testé, sans les sources Rust.
+  binary="${repo_root}/bin/linux-customizer"
+fi
 
 if [ ! -x "${binary}" ]; then
   echo "binaire introuvable : ${binary}" >&2

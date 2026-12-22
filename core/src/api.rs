@@ -134,10 +134,8 @@ fn dispatch(engine: &Engine, method: &str, params: &Value) -> Result<Value> {
         "pull.review" => json_ok(engine.pull_review(&required_str(params, "id")?)?),
         "pull.accept" => {
             let report = engine.pull_accept(&required_str(params, "id")?, flag(params, "approve"))?;
-            if !flag(params, "approve") || report.conflicts > 0 {
-                if !report.updated {
-                    return Err(Error::Message(report.active_note));
-                }
+            if !report.updated && (!flag(params, "approve") || report.conflicts > 0) {
+                return Err(Error::Message(report.active_note));
             }
             json_ok(report)
         }

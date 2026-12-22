@@ -10,7 +10,13 @@ Depuis la racine du dépôt :
 ./packaging/install-user.sh
 ```
 
-Le script compile le binaire Rust en mode release et l'installe dans `~/.local/bin/linux-customizer`. Si `surfaces/omarchy/linux-customizer-omarchy` est présent, il installe aussi ce client mince dans `~/.local/bin/`.
+Depuis les sources, le script compile le binaire Rust avec `Cargo.lock`. Depuis
+l’archive Linux x86-64 d’une [release](https://github.com/Mrjojono/shells-switcher/releases),
+il installe le binaire précompilé. Les deux commandes sont placées dans
+`~/.local/bin/`. Vérifie la version avec `linux-customizer --version`.
+
+Pour ajouter les bureaux Quickshell sur Omarchy, lance également `./install.sh`
+depuis la racine, puis `linux-customizer ui`. Voir le [démarrage rapide](../README.md).
 
 Sur Arch Linux / Omarchy, un paquet local peut aussi être construit via `packaging/arch/PKGBUILD` :
 
@@ -20,7 +26,7 @@ cd packaging/arch && makepkg -si
 
 ## 2. Emplacements XDG
 
-Le moteur n'écrit jamais dans `/usr/share/omarchy/` ni hors du répertoire personnel.
+Emplacements par défaut, sauf redéfinition des variables XDG ou de `settings.toml` :
 
 | Dossier | Contenu |
 | --- | --- |
@@ -28,7 +34,7 @@ Le moteur n'écrit jamais dans `/usr/share/omarchy/` ni hors du répertoire pers
 | `~/.config/linux-customizer/themes/` | Thèmes globaux (tokens) |
 | `~/.config/linux-customizer/presets/` | Presets par composant |
 | `~/.config/linux-customizer/contexts/` | Contextes manuels |
-| `~/.local/state/linux-customizer/registry.sqlite` | Index local SQLite (schéma v3) |
+| `~/.local/state/linux-customizer/registry.sqlite` | Index local SQLite (schéma v4) |
 | `~/.local/state/linux-customizer/snapshots/` | Copies complètes avant application |
 
 ## 3. Parcours principal en CLI
@@ -115,7 +121,7 @@ linux-customizer-omarchy apply dev --approve
 
 ## 7. Limites connues du MVP
 
-- La stratégie `merge` est prise en charge pour les formats structurés (`prompt.starship` en TOML et `terminal.kitty` en clé-valeur) sur clés disjointes ; tout conflit de valeur ou fichier shell non structuré bloque l'application.
+- La stratégie `merge` est prise en charge pour `prompt.starship`, `terminal.kitty` et `bar.waybar` ; les conflits bloquent l'application.
 - La prévisualisation est statique (diff).
 - Les plugins WASM s'exécutent dans le runtime pur Rust `wasmi` avec limite de fuel (`100 000`), limite mémoire (`1 Mio`) et aucun import système/disque/réseau ; GPUI reste ouvert.
-- Le paquetage par distribution (PKGBUILD, `.deb`, `.rpm`) et le canal de mise à jour restent à étudier.
+- Les mises à jour sont manuelles. La [publication](releases.md) fournit une archive pour Linux GNU x86-64, pas de paquet `.deb` ou `.rpm`.
