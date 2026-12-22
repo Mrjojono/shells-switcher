@@ -22,10 +22,21 @@ if [ ! -x "${binary}" ]; then
 fi
 
 mkdir -p "${bindir}"
-install -m 0755 "${binary}" "${bindir}/linux-customizer"
+
+install_tool() {
+  dest="${bindir}/${1##*/}"
+  if [ -f "$dest" ] && ! cmp -s "$1" "$dest"; then
+    backup=$(mktemp "$dest.bak.XXXXXXXX")
+    cp -p "$dest" "$backup"
+    printf 'sauvegarde : %s\n' "$backup"
+  fi
+  install -m 0755 "$1" "$dest"
+}
+
+install_tool "${binary}"
 
 if [ -f "${repo_root}/surfaces/omarchy/linux-customizer-omarchy" ]; then
-  install -m 0755 "${repo_root}/surfaces/omarchy/linux-customizer-omarchy" "${bindir}/linux-customizer-omarchy"
+  install_tool "${repo_root}/surfaces/omarchy/linux-customizer-omarchy"
 fi
 
 printf 'installé dans %s\n' "${bindir}"

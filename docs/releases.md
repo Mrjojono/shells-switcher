@@ -42,7 +42,7 @@ et remettre `pkgrel` à `1`.
 Le paquet Arch reste une construction locale indépendante.
 
 Depuis la racine sur Linux x86-64 avec Rust stable, un compilateur C, Git,
-Bash, jq, Python 3, tar et les utilitaires GNU :
+Bash, jq, Lua (commande `lua`), Python 3, tar et les utilitaires GNU :
 
 ```bash
 cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
@@ -61,10 +61,13 @@ dans un `HOME` temporaire, installe les deux outils, contrôle leur API et le
 registre, puis teste la réinstallation et le retrait du sélecteur.
 
 **Contrôle manuel avant de taguer** : sur une session Omarchy de test, installer
-l’archive du commit candidat. Vérifier `omarchy-shells doctor`, la sélection
+l’archive du commit candidat. Sur Omarchy 4.6, lancer `omarchy-shells integrate`.
+Vérifier `omarchy-shells doctor`, la sélection
 du profil et l’annulation d’une confirmation. Avec une deuxième variante
 compatible, vérifier l’aller-retour depuis `ii`, la barre, les raccourcis,
-les notifications et `hyprctl configerrors`. Les simulations CI ne vérifient
+les notifications et `hyprctl configerrors`. Vérifier aussi qu’après reconnexion
+le bureau choisi reprend la main et qu’un retour à `ii` persiste.
+Les simulations CI ne vérifient
 ni les modules Qt de la machine ni l’affichage réel sous Hyprland.
 
 ## Déclencher la publication

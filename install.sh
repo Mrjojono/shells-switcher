@@ -138,9 +138,9 @@ cat <<EOF
 Prochaines étapes (dans l'ordre que tu veux) :
 
   1. Voir l'état        ${B}omarchy-shells list${R}
-  2. Diagnostic         ${B}omarchy-shells doctor${R}
-  3. Tester les shims   ${B}omarchy-shells use caelestia --no-restart${R}
-     (écrit les 4 shims + recharge Hyprland, sans toucher au shell vivant)
+  2. Omarchy 4.6        ${B}omarchy-shells integrate${R}
+     (sauvegarde bindings.lua, ajoute les raccourcis et la reprise à la connexion)
+  3. Diagnostic         ${B}omarchy-shells doctor${R}
   4. Basculer pour de vrai
                         ${B}omarchy-shells use caelestia${R}
                         ${B}omarchy-shells use ii${R}
@@ -148,7 +148,7 @@ Prochaines étapes (dans l'ordre que tu veux) :
      puis l'ajouter à la barre via ${B}omarchy bar move joan.shell-switcher --section right${R}
      (ou Réglages → Barre). Disponible uniquement quand le shell Omarchy/ii tourne.
 
-Raccourcis ajoutés par la variante (actifs après le premier 'use') :
+Raccourcis du sélecteur (après intégration) :
   SUPER + ALT + SHIFT + S   sélecteur de shell
   SUPER + ALT + SHIFT + N   variante suivante
 

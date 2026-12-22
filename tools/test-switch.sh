@@ -25,6 +25,9 @@ live=$(<"$HOME/live")
 pid=123
 [[ $live != ii ]] || pid=456
 case $1 in
+  ipc)
+    [[ $live == ii && ${!#} == desktopReady ]] || exit 1
+    if [[ -f $HOME/not-ready ]]; then echo false; else echo true; fi ;;
   list)
     if [[ $2 == --all && $3 == -j ]]; then
       # A desktop appears after the third miss, during the locked recheck.
@@ -58,6 +61,10 @@ cat > "$tmp/bin/hyprctl" <<'EOF'
 #!/bin/bash
 [[ $HYPRLAND_INSTANCE_SIGNATURE == mock && ! -e $HOME/disconnected ]] || exit 1
 case "$*" in
+  '-j binds')
+    if [[ -e $HOME/no-binds ]]; then echo '[]'; exit 0; fi
+    if [[ -e $HOME/conflict ]]; then echo '[{"modmask":73,"key":"N"}]'; exit 0; fi
+    lua "$HOME/compositor.lua" ;;
   '-j locked')
     [[ ! -e $HOME/locked ]] || LOCKED=true
     printf '{"locked":%s}\n' "${LOCKED:-false}" ;;
@@ -193,6 +200,7 @@ for reason in locked disconnected visible busy race; do
       touch "$HOME/race"
       echo none > "$HOME/live"
       wait_for "$log" 'restauration annulée'
+      rm "$HOME/race"
       [[ $(<"$HOME/live") == ii ]] ;;
     busy)
       exec 8>>"$root/.switch.lock"
@@ -204,3 +212,92 @@ for reason in locked disconnected visible busy race; do
   [[ ! -s $HOME/starts && ! -s $HOME/stops && $(readlink "$root/active") == "$root/other" ]]
 done
 echo 'OK : import, dépendances, bascules, restaurations immédiates et surveillance post-bascule'
+
+# Execute the real Omarchy 4.6 entry point with a minimal Hyprland API.
+cat > "$HOME/compositor.lua" <<'EOF'
+local binds, started = {}, nil
+local function bind(keys, desc, action)
+    local key = keys:match("(%w+)$")
+    local mods = keys:find("ALT") and 73 or 64
+    if mods == 64 then
+        assert((key == "SPACE" and action == "caelestia:launcher") or
+               (key == "ESCAPE" and action == "caelestia:session"))
+    end
+    table.insert(binds, ('{"key":"%s","modmask":%d,"description":"%s"}'):format(key, mods, desc))
+end
+o = { bind = bind, rebind = bind, shell_quote = function(s) return s end,
+      cmd_present = function(p) return p:match("/common/omarchy.lua$") end }
+hl = { dsp = {global = function(s) return s end},
+       on = function(event, fn) assert(event == "hyprland.start"); started = fn end,
+       exec_cmd = function(cmd) assert(cmd:match("omarchy%-shells _restore$")) end }
+dofile(os.getenv("XDG_CONFIG_HOME") .. "/hypr/bindings.lua")
+if #binds > 0 then started() end
+print("[" .. table.concat(binds, ",") .. "]")
+EOF
+mkdir -p "$HOME/.local/bin" "$root/common"
+ln -s "$cli" "$HOME/.local/bin/omarchy-shells"
+cp "$(dirname "$cli")/../registry/common/omarchy.lua" "$root/common/"
+bindings=$XDG_CONFIG_HOME/hypr/bindings.lua
+echo 'require("default.hypr.omarchy")' > "$XDG_CONFIG_HOME/hypr/hyprland.lua"
+echo '-- personal' > "$bindings"
+cp "$bindings" "$HOME/original"
+mv "$root/imported" "$HOME/imported"
+ln -sfn "$root/ii" "$root/active"
+echo ii > "$HOME/live"
+: > "$HOME/stops"
+if "$cli" doctor; then exit 1; fi
+"$cli" list --json | jq -e '.[] | select(.name=="other") | .issues | any(contains("integrate"))'
+if "$cli" use other; then exit 1; fi
+for marker in conflict no-binds; do
+  touch "$HOME/$marker"
+  if "$cli" integrate; then exit 1; fi
+  cmp "$bindings" "$HOME/original"
+  rm "$HOME/$marker"
+done
+"$cli" integrate
+"$cli" integrate
+[[ $(grep -c omarchy-shells:managed "$bindings") == 1 && ! -s $HOME/stops ]]
+"$cli" doctor
+mkdir -p "$HOME/.local/lib/qt6/qml/Caelestia/Config"
+touch "$HOME/.local/lib/qt6/qml/Caelestia"/{Config,Services}/qmldir
+rm "$HOME/.local/lib/qt6/qml/Caelestia/Services/mockplugin.so"
+ln -s /bin/true "$tmp/bin/caelestia"
+cp -r "$root/other" "$root/caelestia"
+echo 'LAUNCH="qs -c caelestia"' > "$root/caelestia/manifest.conf"
+mkdir "$qs/caelestia"
+touch "$qs/caelestia/shell.qml"
+"$cli" use caelestia --no-restart
+[[ ! -s $HOME/stops && $(readlink "$root/active") == "$root/ii" ]]
+if "$cli" doctor; then exit 1; fi
+"$cli" use ii
+[[ ! -s $HOME/stops ]]
+"$cli" use caelestia
+"$cli" doctor
+if "$cli" use badreload; then exit 1; fi
+[[ $("$cli" current) == caelestia ]]
+"$cli" doctor
+
+# A new session starts natively; a locked login or a superseding action wins.
+printf 'old-session\ncaelestia\n' > "$root/.bindings"
+echo ii > "$HOME/live"
+hyprctl -j binds | jq -e 'length == 2'
+: > "$HOME/stops"
+if LOCKED=true "$cli" _restore; then exit 1; fi
+[[ ! -s $HOME/stops ]]
+touch "$HOME/not-ready"
+"$cli" _restore &
+restore_pid=$!
+wait_for "$root/.logs/login.log" 'Reprise : caelestia' 2
+"$cli" use ii
+rm "$HOME/not-ready"
+if wait "$restore_pid"; then exit 1; fi
+[[ ! -s $HOME/stops ]]
+ln -sfn "$root/caelestia" "$root/active"
+"$cli" _restore
+[[ $("$cli" current) == caelestia ]]
+"$cli" doctor
+"$cli" use ii
+"$cli" integrate --remove
+cmp "$bindings" "$HOME/original"
+[[ ! -e $root/.bindings ]]
+echo 'OK : intégration Omarchy 4.6, raccourcis, reprise à la connexion et retrait'

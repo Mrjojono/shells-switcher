@@ -58,6 +58,10 @@ jobs:
           persist-credentials: false
       - name: Vérifier les scripts et simuler les bascules
         run: |
+          if ! command -v lua >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lua5.4
+          fi
           for file in bin/omarchy-shells *.sh packaging/*.sh packaging/arch/PKGBUILD tools/*.sh registry/*/*.sh; do
             bash -n "$file"
           done

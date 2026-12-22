@@ -17,6 +17,10 @@ DRY=0
 
 run() { if (( DRY )); then printf '[dry-run] %s\n' "$*"; else "$@"; fi; }
 
+if grep -qF 'omarchy-shells:managed' "$CONFIG_HOME/hypr/bindings.lua" 2>/dev/null; then
+  run "$SRC_DIR/bin/omarchy-shells" integrate --remove
+fi
+
 if [[ -e $DEST_BIN ]]; then
   run rm -f "$DEST_BIN"
   echo "supprimé: $DEST_BIN"
