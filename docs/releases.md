@@ -32,11 +32,13 @@ Mettre à jour les clients de l’API pour transmettre le
 
 ## Vérifier une version
 
-La version provient de `core/Cargo.toml` et se lit avec
-`linux-customizer --version`. Pour la changer, modifier `package.version`,
-exécuter `cargo check --manifest-path core/Cargo.toml`, puis inclure
-`core/Cargo.lock` dans le même changement. Pour une version stable, aligner
-aussi `pkgver` dans `packaging/arch/PKGBUILD` et remettre `pkgrel` à `1`.
+La version de l’archive provient de `core/Cargo.toml`. Pour la changer,
+modifier `package.version` et `VERSION` dans `bin/omarchy-shells`, exécuter
+`cargo check --manifest-path core/Cargo.toml`, puis inclure `core/Cargo.lock`
+dans le même changement. Le test de l’archive vérifie que les deux commandes
+`linux-customizer --version` et `omarchy-shells --version` annoncent cette version.
+Pour une version stable, aligner aussi `pkgver` dans `packaging/arch/PKGBUILD`
+et remettre `pkgrel` à `1`.
 Le paquet Arch reste une construction locale indépendante.
 
 Depuis la racine sur Linux x86-64 avec Rust stable, un compilateur C, Git,
@@ -50,7 +52,7 @@ bash tools/test-switch.sh
 uv run --no-project --with playwright==1.66.1 python tools/test-dialogs.py
 bash packaging/release.sh
 # Remplacer la version si nécessaire.
-bash tools/test-release.sh dist/shells-switcher-v0.1.0-linux-x86_64.tar.gz
+bash tools/test-release.sh dist/shells-switcher-v0.1.0-rc.1-linux-x86_64.tar.gz
 ```
 
 La CI utilise Ubuntu 24.04 et conserve l’archive testée pendant 7 jours dans

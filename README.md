@@ -31,7 +31,7 @@ Si aucune version n’a encore été publiée, utilise les sources ci-dessous.
 
 ```bash
 # Depuis le dossier des téléchargements, adapte la version.
-archive=shells-switcher-v0.1.0-linux-x86_64.tar.gz
+archive=shells-switcher-v0.1.0-rc.1-linux-x86_64.tar.gz
 sha256sum --check "$archive.sha256" && tar -xzf "$archive"
 cd "${archive%.tar.gz}"
 ./install.sh --dry-run
@@ -59,6 +59,7 @@ sh packaging/install-user.sh  # moteur Rust et interface intégrée
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
+omarchy-shells --version
 linux-customizer --version
 linux-customizer ui
 ```

@@ -24,6 +24,7 @@ cd "$tmp/$name"
 ./install.sh
 sh packaging/install-user.sh
 [[ $(linux-customizer --version) == "linux-customizer $version" ]]
+[[ $(omarchy-shells --version) == "$version" ]]
 linux-customizer-omarchy status | jq -e '.ok and .api_version == 1'
 omarchy-shells list --json | jq -e 'map(.name) | sort == ["caelestia", "ii"]'
 

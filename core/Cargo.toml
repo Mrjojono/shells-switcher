@@ -1,6 +1,6 @@
 [package]
 name = "linux-customizer"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 edition = "2021"
 description = "Moteur local de personnalisation Linux."
 publish = false
