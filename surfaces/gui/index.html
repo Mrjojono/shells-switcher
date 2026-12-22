@@ -4,43 +4,75 @@
   <meta charset="utf-8">
   <title>Personnalisation Linux</title>
   <style>
-    :root { color-scheme: light dark; }
-    body { font: 16px/1.45 system-ui, sans-serif; margin: 0; }
-    header { padding: 1rem 1.25rem; border-bottom: 1px solid #8884; }
-    nav { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.75rem 1.25rem; }
-    button, input { font: inherit; }
-    button { padding: 0.35rem 0.7rem; }
-    main { padding: 0 1.25rem 2rem; }
-    pre { white-space: pre-wrap; background: #8881; padding: 0.8rem; }
-    .row { display: flex; gap: 0.5rem; align-items: center; margin: 0.6rem 0; }
+    :root {
+      color-scheme: light dark;
+      --border: color-mix(in srgb, currentColor 18%, transparent);
+      --surface: color-mix(in srgb, currentColor 6%, transparent);
+      --accent: #3b82f6;
+    }
+    * { box-sizing: border-box; }
+    body { font: 15px/1.5 system-ui, -apple-system, sans-serif; margin: 0; max-width: 1080px; margin-inline: auto; }
+    header { padding: 1.1rem 1.25rem; border-bottom: 1px solid var(--border); }
+    header h1 { font-size: 1.15rem; margin: 0 0 0.25rem; }
+    header p { margin: 0; opacity: 0.8; font-size: 0.92rem; }
+    nav { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border); }
+    button, input, select { font: inherit; padding: 0.35rem 0.65rem; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
+    button { cursor: pointer; }
+    button[aria-current="page"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
+    main { padding: 1rem 1.25rem 2rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.9rem; }
+    .controls label { display: flex; gap: 0.4rem; align-items: center; font-size: 0.92rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.9rem 0; }
+    .danger { border-color: #d97706; }
+    pre { white-space: pre-wrap; word-break: break-word; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.9rem; margin: 0; font-size: 0.88rem; }
   </style>
 </head>
 <body>
   <header>
-    <strong>Personnalisation Linux</strong>
-    <p>Cette page appelle l'API version 1. Elle n'écrit un fichier actif qu'après confirmation, par le même chemin que <code>profile apply --approve</code>.</p>
+    <h1>Personnalisation Linux</h1>
+    <p>Client local de l'API JSON v1 (décision 23). Aucun fichier actif n'est écrit sans confirmation explicite, par le même moteur que <code>profile apply --approve</code>.</p>
   </header>
-  <nav>
-    <button data-view="status" type="button">Tableau de bord</button>
+  <nav aria-label="Sections">
+    <button data-view="status" type="button" aria-current="page">Tableau de bord</button>
     <button data-view="components" type="button">Composants</button>
     <button data-view="profiles" type="button">Profils</button>
     <button data-view="studio" type="button">Studio</button>
     <button data-view="themes" type="button">Thèmes</button>
-    <button data-view="snapshots" type="button">Snapshots</button>
+    <button data-view="contexts" type="button">Contextes</button>
+    <button data-view="keys" type="button">Raccourcis</button>
+    <button data-view="dependencies" type="button">Dépendances</button>
+    <button data-view="catalog" type="button">Catalogue</button>
     <button data-view="import" type="button">Import</button>
-    <button data-view="later" type="button">Contextes</button>
+    <button data-view="snapshots" type="button">Snapshots</button>
   </nav>
   <main>
-    <div class="row">
-      <label>Profil <input id="profile" value="dev"></label>
-      <label>Composant <input id="component" value="prompt.starship"></label>
+    <div class="controls">
+      <label>Profil <input id="profile" value="dev" size="16"></label>
+      <label>Composant
+        <select id="component">
+          <option value="prompt.starship">prompt.starship</option>
+          <option value="terminal.kitty">terminal.kitty</option>
+          <option value="wm.hyprland">wm.hyprland</option>
+          <option value="bar.waybar">bar.waybar</option>
+          <option value="shell.zsh">shell.zsh</option>
+          <option value="shell.bash">shell.bash</option>
+          <option value="shell.fish">shell.fish</option>
+        </select>
+      </label>
+      <label>Filtre catalogue <input id="query" placeholder="ex. starship, omarchy" size="20"></label>
+    </div>
+    <div class="actions">
+      <button id="inspect-component" type="button">Inspecter le composant</button>
+      <button id="diff" type="button">Prévisualiser le diff</button>
+      <button id="apply" class="danger" type="button">Appliquer après confirmation</button>
     </div>
     <pre id="out">Chargement…</pre>
   </main>
   <script>
     const out = document.querySelector("#out");
     const profileId = () => document.querySelector("#profile").value.trim();
-    const componentId = () => document.querySelector("#component").value.trim();
+    const componentId = () => document.querySelector("#component").value;
+    const catalogQuery = () => document.querySelector("#query").value.trim();
 
     async function call(method, params) {
       const response = await fetch("/api", {
@@ -55,12 +87,18 @@
       out.textContent = JSON.stringify(value, null, 2);
     }
 
-    async function showStatus() {
-      show(await call("status", {}));
+    function setActive(viewName) {
+      for (const button of document.querySelectorAll("nav button")) {
+        if (button.dataset.view === viewName) {
+          button.setAttribute("aria-current", "page");
+        } else {
+          button.removeAttribute("aria-current");
+        }
+      }
     }
 
     const views = {
-      status: showStatus,
+      status: async () => show(await call("status", {})),
       components: async () => show(await call("component.list", {})),
       profiles: async () => {
         const list = await call("profile.list", {});
@@ -69,18 +107,25 @@
       },
       studio: async () => show(await call("studio.open", { profile: profileId(), component: componentId() })),
       themes: async () => show(await call("theme.list", {})),
-      snapshots: async () => show(await call("snapshot.list", {})),
+      contexts: async () => show(await call("context.list", {})),
+      keys: async () => show(await call("key.list", {})),
+      dependencies: async () => show(await call("dependency.report", { id: profileId() })),
+      catalog: async () => show(await call("catalog.list", { query: catalogQuery() })),
       import: async () => show(await call("import.review", {})),
-      later: async () => show(await call("context.list", {}))
+      snapshots: async () => show(await call("snapshot.list", {}))
     };
 
     document.querySelector("nav").addEventListener("click", (event) => {
       const view = event.target.dataset.view;
-      if (view && views[view]) views[view]();
+      if (view && views[view]) {
+        setActive(view);
+        views[view]();
+      }
     });
 
-    document.querySelector("main").insertAdjacentHTML("beforeend",
-      '<div class="row"><button id="diff" type="button">Prévisualiser</button><button id="apply" type="button">Appliquer après confirmation</button></div>');
+    document.querySelector("#inspect-component").addEventListener("click", async () => {
+      show(await call("component.inspect", { id: componentId() }));
+    });
 
     document.querySelector("#diff").addEventListener("click", async () => {
       show(await call("profile.diff", { id: profileId() }));
@@ -95,7 +140,7 @@
       show(await call("profile.apply", { id: profileId(), approve: true }));
     });
 
-    showStatus();
+    views.status();
   </script>
 </body>
 </html>

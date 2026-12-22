@@ -1,6 +1,6 @@
 # Guide d'usage — `linux-customizer`
 
-`linux-customizer` gère des profils de configuration utilisateur sous Linux (Bash, Zsh, Fish, Starship, Kitty). Il fonctionne sans Omarchy et sans privilège `root`.
+`linux-customizer` gère des profils de configuration utilisateur sous Linux (Bash, Zsh, Fish, Starship, Kitty, Hyprland, Waybar). Il fonctionne sans Omarchy et sans privilège `root`.
 
 ## 1. Installation locale (sans `sudo`)
 
@@ -91,6 +91,8 @@ linux-customizer context use work
 
 linux-customizer key list
 linux-customizer dependency dev
+linux-customizer catalog list --query starship
+linux-customizer catalog import omarchy-pack
 ```
 
 ## 6. API locale, interface et client Omarchy
