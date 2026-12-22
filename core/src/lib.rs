@@ -3,6 +3,7 @@
 
 pub mod api;
 mod adapters;
+mod catalog;
 mod context;
 pub mod keys;
 mod plugins;

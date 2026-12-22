@@ -10,6 +10,7 @@ use crate::manifest::profile::ProfileDefinition;
 use crate::discovery::{self, DetectedComponent};
 use crate::error::{Error, Result};
 use crate::id::check_id;
+use crate::catalog::{self, CatalogEntry};
 use crate::context;
 use crate::keys;
 use crate::paths::AppPaths;
@@ -432,6 +433,14 @@ impl Engine {
     pub fn push_profile(&self, id: &str, remote: &str, approve: bool) -> Result<PushReport> {
         let profile = self.load_profile(id)?;
         pull::push(&self.paths, &profile, remote, approve)
+    }
+
+    pub fn catalog_list(&self, query: Option<&str>) -> Result<Vec<CatalogEntry>> {
+        catalog::list(&self.paths, query)
+    }
+
+    pub fn catalog_import(&self, id: &str) -> Result<ImportReport> {
+        catalog::import_entry(&self.paths, id)
     }
 
     pub fn register_plugin(&self, manifest: &Path) -> Result<String> {

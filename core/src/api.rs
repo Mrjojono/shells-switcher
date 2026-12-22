@@ -152,6 +152,8 @@ fn dispatch(engine: &Engine, method: &str, params: &Value) -> Result<Value> {
             }
             json_ok(report)
         }
+        "catalog.list" => json_ok(engine.catalog_list(optional_str(params, "query").as_deref())?),
+        "catalog.import" => json_ok(engine.catalog_import(&required_str(params, "id")?)?),
         "" => Err(Error::Message("méthode absente".into())),
         other => Err(Error::Message(format!("méthode inconnue : {other}"))),
     }

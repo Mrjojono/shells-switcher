@@ -75,6 +75,10 @@ enum Command {
         #[command(subcommand)]
         command: SyncCommand,
     },
+    Catalog {
+        #[command(subcommand)]
+        command: CatalogCommand,
+    },
     Dependency {
         id: String,
     },
@@ -171,6 +175,15 @@ enum SyncCommand {
         #[arg(long)]
         approve: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum CatalogCommand {
+    List {
+        #[arg(long)]
+        query: Option<String>,
+    },
+    Import { id: String },
 }
 
 #[derive(Subcommand)]
@@ -328,6 +341,10 @@ fn run(cli: Cli) -> Result<()> {
                     Err(linux_customizer::Error::Message(report.detail))
                 }
             }
+        },
+        Command::Catalog { command } => match command {
+            CatalogCommand::List { query } => emit(cli.json, &engine.catalog_list(query.as_deref())?),
+            CatalogCommand::Import { id } => emit(cli.json, &engine.catalog_import(&id)?),
         },
         Command::Dependency { id } => emit(cli.json, &engine.dependency_report(&id)?),
         Command::Api => {

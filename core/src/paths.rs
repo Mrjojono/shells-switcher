@@ -83,6 +83,10 @@ impl AppPaths {
         self.config.join("contexts")
     }
 
+    pub fn catalog_index_path(&self) -> PathBuf {
+        self.config.join("catalog/index.toml")
+    }
+
     pub fn active_context_path(&self) -> PathBuf {
         self.state.join("active-context")
     }
