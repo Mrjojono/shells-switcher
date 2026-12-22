@@ -47,11 +47,15 @@ impl Store {
         } else if user_version == 1 {
             migrate_to_2(&conn)?;
             migrate_to_3(&conn)?;
+            migrate_to_4(&conn)?;
         } else if user_version == 2 {
             migrate_to_3(&conn)?;
-        } else if user_version != 3 {
+            migrate_to_4(&conn)?;
+        } else if user_version == 3 {
+            migrate_to_4(&conn)?;
+        } else if user_version != 4 {
             return Err(Error::Database(format!(
-                "schéma de base {user_version} refusé : seules les versions 1 à 3 sont connues"
+                "schéma de base {user_version} refusé : seules les versions 1 à 4 sont connues"
             )));
         }
         Ok(Self { conn })
@@ -259,15 +263,35 @@ impl Store {
         Ok(())
     }
 
-    pub fn record_plugin(&self, id: &str, sha256: &str, declared: &str) -> Result<()> {
+    pub fn record_plugin(
+        &self,
+        id: &str,
+        sha256: &str,
+        declared: &str,
+        artifact_path: &str,
+    ) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO plugin (id, sha256, declared, recorded_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET sha256 = excluded.sha256, declared = excluded.declared, recorded_at = excluded.recorded_at",
-                params![id, sha256, declared, now_rfc3339()],
+                "INSERT INTO plugin (id, sha256, declared, artifact_path, recorded_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(id) DO UPDATE SET sha256 = excluded.sha256, declared = excluded.declared, artifact_path = excluded.artifact_path, recorded_at = excluded.recorded_at",
+                params![id, sha256, declared, artifact_path, now_rfc3339()],
             )
             .map_err(db)?;
         Ok(())
+    }
+
+    pub fn plugin_artifact(&self, id: &str) -> Result<Option<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT artifact_path, sha256 FROM plugin WHERE id = ?1")
+            .map_err(db)?;
+        let mut rows = stmt
+            .query_map(params![id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(db)?;
+        match rows.next() {
+            Some(row) => Ok(Some(row.map_err(db)?)),
+            None => Ok(None),
+        }
     }
 
     pub fn record_grant(&self, plugin_id: &str, capability: &str) -> Result<()> {
@@ -381,7 +405,7 @@ fn init(conn: &Connection) -> Result<()> {
     conn.execute_batch(PHASE7_TABLES).map_err(db)?;
     conn.pragma_update(None, "application_id", APPLICATION_ID)
         .map_err(db)?;
-    conn.pragma_update(None, "user_version", 3).map_err(db)?;
+    conn.pragma_update(None, "user_version", 4).map_err(db)?;
     for builtin in registry::BUILTINS {
         conn.execute(
             "INSERT INTO component (id, origin, plugin_id) VALUES (?1, 'builtin', NULL)",
@@ -404,6 +428,25 @@ fn migrate_to_3(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn migrate_to_4(conn: &Connection) -> Result<()> {
+    let has_col: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('plugin') WHERE name = 'artifact_path'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(db)?;
+    if has_col == 0 {
+        conn.execute(
+            "ALTER TABLE plugin ADD COLUMN artifact_path TEXT NOT NULL DEFAULT ''",
+            [],
+        )
+        .map_err(db)?;
+    }
+    conn.pragma_update(None, "user_version", 4).map_err(db)?;
+    Ok(())
+}
+
 const PHASE7_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS keybinding (
   id TEXT PRIMARY KEY,
@@ -416,6 +459,7 @@ CREATE TABLE IF NOT EXISTS plugin (
   id TEXT PRIMARY KEY,
   sha256 TEXT NOT NULL,
   declared TEXT NOT NULL,
+  artifact_path TEXT NOT NULL DEFAULT '',
   recorded_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS plugin_grant (

@@ -1,5 +1,6 @@
-//! Hôte de plugins. La déclaration n'accorde rien. Le runtime WASM n'est pas choisi,
-//! donc le module n'est pas exécuté et aucune capacité n'atteint le disque.
+//! Hôte de plugins WASM isolés (runtime pur Rust `wasmi`).
+//! La déclaration du manifeste n'accorde rien : l'octroi est décidé par l'hôte,
+//! sans accès disque/réseau/processus, avec limite de fuel et de mémoire.
 
 use std::fs;
 use std::path::Path;
@@ -11,6 +12,9 @@ use crate::error::{Error, Result};
 use crate::id::check_id;
 use crate::paths::AppPaths;
 use crate::storage::Store;
+
+const MAX_FUEL: u64 = 100_000;
+const MAX_MEMORY_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +65,7 @@ pub struct PluginCall {
     pub capability: String,
     pub granted: bool,
     pub executed: bool,
+    pub exit_code: Option<i32>,
     pub writes_active_files: bool,
     pub detail: String,
 }
@@ -89,13 +94,7 @@ pub fn register(paths: &AppPaths, store: &Store, manifest: &Path) -> Result<Stri
         .unwrap_or(Path::new("."))
         .join(&raw.plugin.artifact.path);
     if artifact.is_file() {
-        let bytes = fs::read(&artifact)?;
-        let mut hasher = Sha256::new();
-        hasher.update(&bytes);
-        let digest = hex_encode(&hasher.finalize());
-        if digest != raw.plugin.artifact.sha256 {
-            return Err(Error::Message("empreinte de l'artefact refusée".into()));
-        }
+        verify_sha256(&artifact, &raw.plugin.artifact.sha256)?;
     }
     let declared = raw
         .plugin
@@ -104,7 +103,12 @@ pub fn register(paths: &AppPaths, store: &Store, manifest: &Path) -> Result<Stri
         .map(|item| item.name.as_str())
         .collect::<Vec<_>>()
         .join(",");
-    store.record_plugin(&raw.plugin.id, &raw.plugin.artifact.sha256, &declared)?;
+    store.record_plugin(
+        &raw.plugin.id,
+        &raw.plugin.artifact.sha256,
+        &declared,
+        &artifact.display().to_string(),
+    )?;
     let _ = paths;
     Ok(raw.plugin.id)
 }
@@ -121,18 +125,75 @@ pub fn call(store: &Store, plugin_id: &str, capability: &str, target: &Path) -> 
             capability: capability.to_string(),
             granted: false,
             executed: false,
+            exit_code: None,
             writes_active_files: false,
             detail: "capacité non accordée. La déclaration du manifeste ne suffit pas.".into(),
         });
     }
+    let Some((artifact_path, expected_sha256)) = store.plugin_artifact(plugin_id)? else {
+        return Err(Error::Message(format!("plugin introuvable : {plugin_id}")));
+    };
+    let artifact = Path::new(&artifact_path);
+    if !artifact.is_file() {
+        return Ok(PluginCall {
+            plugin_id: plugin_id.to_string(),
+            capability: capability.to_string(),
+            granted: true,
+            executed: false,
+            exit_code: None,
+            writes_active_files: false,
+            detail: "artefact plugin.wasm absent : module non exécuté.".into(),
+        });
+    }
+    let code = execute_sandboxed(artifact, &expected_sha256)?;
     Ok(PluginCall {
         plugin_id: plugin_id.to_string(),
         capability: capability.to_string(),
         granted: true,
-        executed: false,
+        executed: true,
+        exit_code: Some(code),
         writes_active_files: false,
-        detail: "capacité accordée, mais le runtime WASM n'est pas choisi : le module n'est pas exécuté.".into(),
+        detail: format!("module WASM exécuté en bac à sable wasmi (code={code})"),
     })
+}
+
+fn execute_sandboxed(artifact: &Path, expected_sha256: &str) -> Result<i32> {
+    let bytes = verify_sha256(artifact, expected_sha256)?;
+    let mut config = wasmi::Config::default();
+    config.consume_fuel(true);
+    let engine = wasmi::Engine::new(&config);
+    let module = wasmi::Module::new(&engine, &bytes[..])
+        .map_err(|err| Error::Message(format!("module WASM invalide : {err}")))?;
+    let limits = wasmi::StoreLimitsBuilder::new()
+        .memory_size(MAX_MEMORY_BYTES)
+        .build();
+    let mut store = wasmi::Store::new(&engine, limits);
+    store.limiter(|state| state);
+    store
+        .set_fuel(MAX_FUEL)
+        .map_err(|err| Error::Message(format!("fuel WASM refusé : {err}")))?;
+    let linker = <wasmi::Linker<wasmi::StoreLimits>>::new(&engine);
+    let instance = linker
+        .instantiate(&mut store, &module)
+        .map_err(|err| Error::Message(format!("isolation WASM : import refusé ({err})")))?
+        .start(&mut store)
+        .map_err(|err| Error::Message(format!("démarrage WASM refusé : {err}")))?;
+    let func = instance
+        .get_typed_func::<(), i32>(&store, "validate")
+        .map_err(|err| Error::Message(format!("export validate() absent : {err}")))?;
+    func.call(&mut store, ())
+        .map_err(|err| Error::Message(format!("exécution WASM interrompue : {err}")))
+}
+
+fn verify_sha256(path: &Path, expected: &str) -> Result<Vec<u8>> {
+    let bytes = fs::read(path)?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let digest = hex_encode(&hasher.finalize());
+    if digest != expected {
+        return Err(Error::Message("empreinte de l'artefact refusée".into()));
+    }
+    Ok(bytes)
 }
 
 fn hex_encode(bytes: &[u8]) -> String {

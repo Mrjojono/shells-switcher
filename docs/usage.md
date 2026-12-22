@@ -114,5 +114,5 @@ linux-customizer-omarchy apply dev --approve
 
 - La stratégie `merge` est prise en charge pour les formats structurés (`prompt.starship` en TOML et `terminal.kitty` en clé-valeur) sur clés disjointes ; tout conflit de valeur ou fichier shell non structuré bloque l'application.
 - La prévisualisation est statique (diff).
-- GPUI et le runtime WASM restent ouverts : les plugins déclarés ne sont pas exécutés.
+- Les plugins WASM s'exécutent dans le runtime pur Rust `wasmi` avec limite de fuel (`100 000`), limite mémoire (`1 Mio`) et aucun import système/disque/réseau ; GPUI reste ouvert.
 - Le paquetage par distribution (PKGBUILD, `.deb`, `.rpm`) et le canal de mise à jour restent à étudier.
