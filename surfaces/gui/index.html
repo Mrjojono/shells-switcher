@@ -691,6 +691,16 @@
       max-height: 300px;
     }
 
+    .desktop-section { margin-top: 24px; }
+    .desktop-section .ui-panel-head { margin-bottom: 14px; }
+    .desktop-section .sys-card { min-width: 0; overflow-wrap: anywhere; }
+    .desktop-section .sys-card-title { font-size: 17px; }
+    .desktop-section .create-form { max-width: 550px; margin-bottom: 18px; }
+    .desktop-section input { width: 100%; }
+    .desktop-section details { color: var(--fg-muted); font-size: 12px; }
+    .desktop-section summary { cursor: pointer; color: var(--fg); }
+    .desktop-section .ui-notice, #flash-slot { white-space: pre-line; overflow-wrap: anywhere; }
+    #flash-slot:empty { display: none; }
     @media (max-width: 720px) {
       .app-shell { padding: 12px 14px 48px; }
       .nav-active-pill { display: none; }
@@ -709,8 +719,8 @@
           <span class="nav-brand-name">linux-customizer</span>
         </div>
         <div class="nav-links" id="nav-links"></div>
-        <div class="nav-active-pill" id="nav-active-pill" title="Système sélectionné">
-          <span>Actif :</span>
+        <div class="nav-active-pill" id="nav-active-pill" title="Profil de configuration sélectionné">
+          <span>Profil :</span>
           <strong id="nav-active-name">—</strong>
         </div>
       </nav>
@@ -729,7 +739,7 @@
     </section>
 
     <!-- Feedback notice -->
-    <div id="flash-slot"></div>
+    <div id="flash-slot" role="status"></div>
 
     <!-- Main view -->
     <main id="view-root"></main>
@@ -780,6 +790,7 @@
       selectedComponent: 'prompt.starship',
       catalogQuery: '',
       showCreateForm: false,
+      showImport: false,
       previewProfileId: null,
       previewDiff: null,
       pendingConfirm: null,
@@ -884,42 +895,39 @@
       },
 
       DesktopShellCard(shell) {
-        const statusBadge = shell.active
-          ? UI.Badge('Actif en direct', 'ok', true)
-          : shell.installed
-            ? UI.Badge('Installé', 'neutral', true)
-            : UI.Badge('Non installé', 'warn');
+        const name = shell.id === 'caelestia' ? 'Caelestia' : shell.name || shell.id;
+        const issues = shell.issues;
+        const ready = shell.installed && !issues.length;
+        const statusBadge = shell.active ? UI.Badge('Actif', 'ok', true)
+          : !shell.installed ? UI.Badge('Non installé')
+          : ready ? UI.Badge('Prêt') : UI.Badge('Incompatible', 'warn');
 
         return `
           <article class="sys-card${shell.active ? ' sys-card--active' : ''}">
             <div>
               <div class="sys-card-top">
-                <div>
-                  <h2 class="sys-card-title">${esc(shell.name || shell.id)}</h2>
-                  <div class="sys-card-id">${esc(shell.id)} · ${esc(shell.launch)}</div>
-                </div>
+                <h3 class="sys-card-title">${esc(name)}</h3>
                 ${statusBadge}
               </div>
-              <p class="muted" style="margin:12px 0 0; font-size:13px;">${esc(shell.description || 'Variante Quickshell pour Hyprland.')}</p>
+              <p class="page-subtitle">${esc(shell.description !== shell.id && shell.description || 'Bureau Quickshell personnalisé')}</p>
             </div>
+            ${issues.length ? UI.Notice(issues.join('\n'), 'warn') : ''}
+            <details>
+              <summary>${shell.installed ? 'Installation et dépendances' : 'Emplacement attendu'}</summary>
+              <p class="mono">${esc(shell.shell_path)}</p>
+              ${shell.git ? `<p>${esc(shell.git)}</p>` : ''}
+              ${ready ? 'Fichiers, commandes et dépendances déclarées vérifiés. Le démarrage est contrôlé lors de la bascule.' : ''}
+            </details>
             <div class="sys-card-footer">
               <div class="sys-card-actions">
-                ${UI.Button({
-                  label: 'Shims seuls',
-                  variant: 'default',
-                  size: 'sm',
-                  action: 'ask-switch-desktop',
-                  data: { id: shell.id, name: shell.name || shell.id, restart: 'false' },
-                  disabled: !shell.installed
-                })}
-                ${UI.Button({
-                  label: shell.active ? 'Relancer' : 'Basculer le bureau',
-                  variant: 'primary',
-                  size: 'sm',
-                  action: 'ask-switch-desktop',
-                  data: { id: shell.id, name: shell.name || shell.id, restart: 'true' },
-                  disabled: !shell.installed
-                })}
+                ${UI.Button({ label: 'Revérifier', size: 'sm', action: 'refresh' })}
+                ${!shell.installed && shell.git
+                  ? UI.Button({ label: 'Installer', size: 'sm', action: 'install-known', data: { id: shell.id, url: shell.git } })
+                  : UI.Button({
+                      label: shell.active ? 'Bureau actuel' : 'Activer', variant: 'primary', size: 'sm',
+                      action: 'ask-switch-desktop', data: { id: shell.id, name, git: shell.git },
+                      disabled: shell.active || !ready
+                    })}
               </div>
             </div>
           </article>
@@ -1005,6 +1013,7 @@
     }
 
     function openConfirm({ title, desc, okLabel = 'Confirmer', onConfirm }) {
+      setFlash(null);
       state.pendingConfirm = onConfirm;
       document.getElementById('confirm-title').textContent = title;
       document.getElementById('confirm-desc').textContent = desc;
@@ -1037,7 +1046,7 @@
     async function renderSystems() {
       const [status, desktopShells, profiles, contexts] = await Promise.all([
         api('status'),
-        api('desktop_shell.list').catch(() => []),
+        api('desktop_shell.list'),
         api('profile.list'),
         api('context.list').catch(() => [])
       ]);
@@ -1060,17 +1069,33 @@
         </div>
       `;
 
-      const desktopSection = desktopShells.length ? `
-        <section style="margin-top:22px;">
-          <div style="margin-bottom:12px;">
-            <h2 style="margin:0; font-size:16px; font-weight:600; letter-spacing:-0.01em;">Interface de bureau (Quickshell en direct)</h2>
-            <p class="muted" style="margin:3px 0 0; font-size:12px;">Change vraiment ta barre, ton launcher, tes notifications et tes raccourcis Hyprland en direct.</p>
+      const desktopSection = `
+        <section class="desktop-section">
+          <div class="ui-panel-head">
+            <div>
+              <h2 class="ui-panel-title">Bureaux Quickshell</h2>
+              <p class="page-subtitle">${desktopShells.some(s => s.active)
+                ? 'Le badge Actif indique le bureau visible dans Hyprland.'
+                : 'Aucun bureau du registre détecté à l’écran.'}</p>
+            </div>
+            ${UI.Button({ label: state.showImport ? 'Fermer' : '+ Ajouter par lien', action: 'toggle-import' })}
           </div>
+          ${state.showImport ? `
+            <form class="create-form ui-panel" id="import-desktop">
+              <label>Lien HTTPS du dépôt
+                <input type="url" required class="ui-input" name="url" placeholder="https://github.com/auteur/variante">
+              </label>
+              <label>Nom local de la variante
+                <input required class="ui-input" name="id" maxlength="64" placeholder="ex. focus">
+              </label>
+              <p class="page-subtitle">GitHub, GitLab ou Codeberg. Le dépôt doit contenir shell.qml à sa racine. L’installation ne lance ni le bureau ni les scripts du dépôt.</p>
+              ${UI.Button({ label: 'Vérifier le lien', type: 'submit', variant: 'primary' })}
+            </form>` : ''}
           <div class="cards-grid">
             ${desktopShells.map((s) => UI.DesktopShellCard(s)).join('')}
           </div>
         </section>
-      ` : '';
+      `;
 
       const createCard = state.showCreateForm ? `
         <article class="sys-card sys-card--new">
@@ -1179,7 +1204,7 @@
       return `
         ${UI.PageHeader({
           title: 'Tes systèmes',
-          subtitle: 'Bascule ton interface de bureau en direct (Quickshell) ou tes profils de configuration terminal/outils.',
+          subtitle: 'Change de bureau ou règle tes outils indépendamment.',
           actions: UI.Button({ label: 'Rafraîchir', variant: 'ghost', size: 'sm', action: 'refresh' })
         })}
         <div style="margin-top:16px;">${metaStrip}</div>
@@ -1509,15 +1534,36 @@
     /* =========================================================================
        Delegated Event Handling
        ========================================================================= */
+    function confirmImport(id, url) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id) || id.includes('..') ||
+          !/^https:\/\/(github\.com|gitlab\.com|codeberg\.org)\/[\w.-]+\/[\w./-]+$/.test(url)) {
+        setFlash('Utilise un nom sans espaces et le lien HTTPS du dépôt sur GitHub, GitLab ou Codeberg.', 'warn');
+        return;
+      }
+      openConfirm({
+        title: `Installer « ${id} » sans changer le bureau ?`,
+        desc: `${url} — Seuls les dépôts de confiance doivent être activés. Aucune installation automatique de paquets.`,
+        okLabel: 'Installer la variante',
+        onConfirm: async () => {
+          setFlash('Téléchargement et vérification des dépendances…', 'neutral');
+          const shell = await api('desktop_shell.install', { id, url, approve: true });
+          state.showImport = false;
+          await render();
+          setFlash(`« ${id} » installé sans activation. ${shell.issues.length ? 'Consulte les dépendances manquantes sur la carte.' : 'Tu peux maintenant l’activer.'}`,
+            shell.issues.length ? 'warn' : 'ok');
+        }
+      });
+    }
+
     document.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const action = btn.dataset.action;
+      closeConfirm();
 
       try {
         if (action === 'nav') {
           state.section = btn.dataset.section;
-          closeConfirm();
           setFlash(null);
           await render();
         } else if (action === 'subtab') {
@@ -1541,27 +1587,28 @@
           state.previewProfileId = null;
           state.previewDiff = null;
           await render();
+        } else if (action === 'toggle-import') {
+          state.showImport = !state.showImport;
+          setFlash(null);
+          await render();
+          document.querySelector('#import-desktop input')?.focus();
+        } else if (action === 'install-known') {
+          confirmImport(btn.dataset.id, btn.dataset.url);
         } else if (action === 'ask-switch-desktop') {
           const id = btn.dataset.id;
           const name = btn.dataset.name || id;
-          const restart = btn.dataset.restart !== 'false';
           openConfirm({
-            title: restart
-              ? `Basculer le bureau en direct vers « ${name} » ?`
-              : `Écrire uniquement les shims Hyprland pour « ${name} » ?`,
-            desc: restart
-              ? 'Sauvegarde des shims Hyprland, rechargement de Hyprland et démarrage immédiat du nouveau shell Quickshell.'
-              : 'Met à jour les shims Hyprland sans redémarrer ton shell Quickshell actuel (--no-restart).',
-            okLabel: restart ? 'Basculer maintenant' : 'Écrire les shims',
+            title: `Activer le bureau « ${name} » ?`,
+            desc: `${btn.dataset.git ? `Cette variante exécutera du code de ${btn.dataset.git} avec tes droits. ` : ''}Les raccourcis Hyprland seront mis à jour. En cas d’échec, le bureau précédent sera relancé.`,
+            okLabel: 'Activer le bureau',
             onConfirm: async () => {
-              const res = await api('desktop_shell.use', { id, approve: true, restart });
-              setFlash(
-                restart
-                  ? `Bureau basculé vers « ${name} » en direct.${res.output ? ` (${res.output.split('\n')[0]})` : ''}`
-                  : `Shims Hyprland mis à jour pour « ${name} » (sans redémarrage).`,
-                'ok'
-              );
-              await render();
+              setFlash(`Vérification et démarrage de « ${name} »…`, 'neutral');
+              try {
+                await api('desktop_shell.use', { id, approve: true, restart: true });
+                setFlash(`Le bureau « ${name} » est actif.`);
+              } finally {
+                await render();
+              }
             }
           });
         } else if (action === 'ask-apply-system') {
@@ -1621,9 +1668,16 @@
       }
     });
 
+    document.addEventListener('input', closeConfirm);
     document.addEventListener('submit', async (e) => {
-      if (e.target.id === 'create-system-form') {
-        e.preventDefault();
+      closeConfirm();
+      e.preventDefault();
+      // A named input "id" shadows HTMLFormElement.id in Chromium.
+      const formId = e.target.getAttribute('id');
+      if (formId === 'import-desktop') {
+        const fd = new FormData(e.target);
+        confirmImport(fd.get('id').trim(), fd.get('url').trim().replace(/\/$/, ''));
+      } else if (formId === 'create-system-form') {
         const fd = new FormData(e.target);
         const id = String(fd.get('id') || '').trim();
         const name = String(fd.get('name') || '').trim();
@@ -1637,8 +1691,7 @@
         } catch (err) {
           setFlash(err.message || 'Création impossible.', 'danger');
         }
-      } else if (e.target.id === 'catalog-search-form') {
-        e.preventDefault();
+      } else if (formId === 'catalog-search-form') {
         const input = document.getElementById('catalog-query');
         state.catalogQuery = input ? input.value.trim() : '';
         await render();
@@ -1657,10 +1710,14 @@
       const fn = state.pendingConfirm;
       closeConfirm();
       if (!fn) return;
+      const busy = [document.getElementById('view-root'), document.getElementById('nav-links')];
+      busy.forEach(el => el.inert = true);
       try {
         await fn();
       } catch (err) {
         setFlash(err.message || 'Opération annulée suite à une erreur.', 'danger');
+      } finally {
+        busy.forEach(el => el.inert = false);
       }
     });
 

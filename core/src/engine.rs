@@ -447,6 +447,15 @@ impl Engine {
         crate::desktop_shells::list_desktop_shells(&self.paths)
     }
 
+    pub fn install_desktop_shell(
+        &self,
+        id: &str,
+        url: &str,
+        approve: bool,
+    ) -> Result<crate::desktop_shells::DesktopShell> {
+        crate::desktop_shells::install_desktop_shell(&self.paths, id, url, approve)
+    }
+
     pub fn switch_desktop_shell(
         &self,
         id: &str,

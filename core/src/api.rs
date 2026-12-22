@@ -155,6 +155,11 @@ fn dispatch(engine: &Engine, method: &str, params: &Value) -> Result<Value> {
         "catalog.list" => json_ok(engine.catalog_list(optional_str(params, "query").as_deref())?),
         "catalog.import" => json_ok(engine.catalog_import(&required_str(params, "id")?)?),
         "desktop_shell.list" => json_ok(engine.list_desktop_shells()?),
+        "desktop_shell.install" => json_ok(engine.install_desktop_shell(
+            &required_str(params, "id")?,
+            &required_str(params, "url")?,
+            flag(params, "approve"),
+        )?),
         "desktop_shell.use" => {
             let restart = params.get("restart").and_then(Value::as_bool).unwrap_or(true);
             let report = engine.switch_desktop_shell(
@@ -231,11 +236,28 @@ fn respond_http(engine: &Engine, stream: &mut std::net::TcpStream) -> Result<()>
     let mut lines = text.lines();
     let request = lines.next().unwrap_or("");
     let mut length = 0usize;
+    let mut host = "";
+    let mut origin = None;
+    let mut is_json = false;
     for line in lines {
-        let lower = line.to_ascii_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            length = value.trim().parse().unwrap_or(0);
+        let Some((key, value)) = line.split_once(':') else { continue };
+        let value = value.trim();
+        match key.to_ascii_lowercase().as_str() {
+            "content-length" => length = value.parse().unwrap_or(0),
+            "host" => host = value,
+            "origin" => origin = Some(value),
+            "content-type" => is_json = value.split(';').next() == Some("application/json"),
+            _ => {}
         }
+    }
+    // The UI can install and run code. Only accept local, same-origin JSON requests.
+    let port = stream.local_addr()?.port();
+    if request.starts_with("POST /api ") && (!is_json
+        || (host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}"))
+        || origin.is_some_and(|value| value != format!("http://{host}")))
+    {
+        stream.write_all(http_response(403, "text/plain", b"origine ou format refuse").as_bytes())?;
+        return Ok(());
     }
     if length > MAX_BYTES {
         stream.write_all(http_response(413, "text/plain; charset=utf-8", b"requete trop grande").as_bytes())?;
@@ -260,12 +282,13 @@ fn respond_http(engine: &Engine, stream: &mut std::net::TcpStream) -> Result<()>
 fn http_response(status: u16, content_type: &str, body: &[u8]) -> String {
     let reason = match status {
         200 => "OK",
+        403 => "Forbidden",
         404 => "Not Found",
         413 => "Payload Too Large",
         _ => "Error",
     };
     format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nX-Frame-Options: DENY\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     ) + &String::from_utf8_lossy(body)
 }

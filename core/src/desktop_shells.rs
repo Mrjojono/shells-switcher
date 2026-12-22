@@ -1,15 +1,15 @@
 //! Pont optionnel vers les shells de bureau Quickshell (`omarchy-shells`).
 //!
 //! Permet de lister les variantes installées dans `~/.config/omarchy/shells/`
-//! (ex. `ii` / Illogical Impulse, `caelestia`, etc.) sans exécuter de shell,
-//! et de déclencher un switch réel uniquement sur approbation explicite.
+//! Le CLI local vérifie les dépendances et les surfaces Hyprland sans démarrer
+//! les variantes. Installation et bascule exigent une approbation distincte.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::paths::AppPaths;
@@ -24,7 +24,15 @@ pub struct DesktopShell {
     pub launch: String,
     pub active: bool,
     pub installed: bool,
+    pub issues: Vec<String>,
     pub git: String,
+}
+
+#[derive(Deserialize)]
+struct ShellStatus {
+    name: String,
+    active: bool,
+    issues: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -43,18 +51,22 @@ pub fn list_desktop_shells(paths: &AppPaths) -> Result<Vec<DesktopShell>> {
         return Ok(Vec::new());
     }
 
-    let active_id = resolve_active_id(&root);
+    let statuses = shell_command(paths)
+        .and_then(|mut cmd| cmd.args(["list", "--json"]).output().ok())
+        .filter(|out| out.status.success())
+        .and_then(|out| serde_json::from_slice::<Vec<ShellStatus>>(&out.stdout).ok())
+        .unwrap_or_default();
     let qs_root = xdg_config_root(paths).join("quickshell");
 
     let mut entries = Vec::new();
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
         let path = entry.path();
-        if !path.is_dir() {
+        if !entry.file_type()?.is_dir() {
             continue;
         }
         let dir_name = entry.file_name().to_string_lossy().to_string();
-        if dir_name == "active" || dir_name == "common" || dir_name == "backups" || dir_name.starts_with('.') {
+        if validate_shell_id(&dir_name).is_err() {
             continue;
         }
         let manifest_path = path.join("manifest.conf");
@@ -63,7 +75,11 @@ pub fn list_desktop_shells(paths: &AppPaths) -> Result<Vec<DesktopShell>> {
         }
 
         let kv = parse_manifest_conf(&manifest_path)?;
-        let name = kv.get("NAME").cloned().filter(|s| !s.is_empty()).unwrap_or_else(|| dir_name.clone());
+        let name = kv
+            .get("NAME")
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| dir_name.clone());
         let description = kv.get("DESC").cloned().unwrap_or_default();
         let qs_config = kv
             .get("QS_CONFIG")
@@ -84,7 +100,11 @@ pub fn list_desktop_shells(paths: &AppPaths) -> Result<Vec<DesktopShell>> {
             qs_root.join(&qs_config)
         };
         let installed = shell_dir.join("shell.qml").is_file();
-        let active = active_id.as_deref() == Some(dir_name.as_str());
+        let status = statuses.iter().find(|s| s.name == dir_name);
+        let active = status.is_some_and(|s| s.active);
+        let issues = status.map(|s| s.issues.clone()).unwrap_or_else(|| {
+            vec!["Diagnostic indisponible : installe ou mets à jour omarchy-shells.".into()]
+        });
 
         entries.push(DesktopShell {
             id: dir_name,
@@ -95,12 +115,68 @@ pub fn list_desktop_shells(paths: &AppPaths) -> Result<Vec<DesktopShell>> {
             launch,
             active,
             installed,
+            issues,
             git,
         });
     }
 
     entries.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(entries)
+}
+
+fn shell_command(paths: &AppPaths) -> Option<Command> {
+    let mut cmd = Command::new(find_omarchy_shells_bin(paths)?);
+    cmd.env("HOME", &paths.home)
+        .env("XDG_CONFIG_HOME", xdg_config_root(paths))
+        .env("OMARCHY_SHELLS_HOME", shells_root(paths));
+    Some(cmd)
+}
+
+pub fn install_desktop_shell(
+    paths: &AppPaths,
+    id: &str,
+    url: &str,
+    approve: bool,
+) -> Result<DesktopShell> {
+    validate_shell_id(id)?;
+    if !approve {
+        return Err(Error::Message(
+            "Confirme l’installation de cette variante.".into(),
+        ));
+    }
+    let mut parts = url.strip_prefix("https://").unwrap_or_default().split('/');
+    let host = parts.next().unwrap_or_default();
+    let segments: Vec<_> = parts.collect();
+    if !matches!(host, "github.com" | "gitlab.com" | "codeberg.org")
+        || segments.len() < 2
+        || url.len() > 512
+        || segments.iter().any(|s| {
+            s.is_empty()
+                || s.starts_with('.')
+                || s.contains("..")
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+    {
+        return Err(Error::Message(
+            "Lien HTTPS de dépôt GitHub, GitLab ou Codeberg attendu.".into(),
+        ));
+    }
+    let mut cmd = shell_command(paths)
+        .ok_or_else(|| Error::Message("Installe omarchy-shells avec ./install.sh.".into()))?;
+    let output = cmd
+        .args(["install", "--plain", "--name", id, url])
+        .output()?;
+    if !output.status.success() {
+        return Err(Error::Message(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ));
+    }
+    list_desktop_shells(paths)?
+        .into_iter()
+        .find(|s| s.id == id && s.installed)
+        .ok_or_else(|| Error::Message("Installation non confirmée dans le registre.".into()))
 }
 
 pub fn switch_desktop_shell(
@@ -131,18 +207,26 @@ pub fn switch_desktop_shell(
         });
     }
 
-    let binary = find_omarchy_shells_bin(paths).ok_or_else(|| {
+    let mut cmd = shell_command(paths).ok_or_else(|| {
         Error::Message(
             "binaire omarchy-shells introuvable (lance ./install.sh pour installer le switcher Quickshell)".into(),
         )
     })?;
 
-    let mut cmd = Command::new(&binary);
+    let target = list_desktop_shells(paths)?
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| Error::Message("Variante inconnue".into()))?;
+    if !target.issues.is_empty() || !target.installed {
+        return Err(Error::Message(format!(
+            "Bascule impossible : {}",
+            target.issues.join(", ")
+        )));
+    }
     cmd.arg("use").arg(id);
     if !restart {
         cmd.arg("--no-restart");
     }
-    cmd.env("OMARCHY_SHELLS_HOME", &root);
 
     let out = cmd.output()?;
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -157,24 +241,42 @@ pub fn switch_desktop_shell(
         }));
     }
 
+    if restart
+        && !list_desktop_shells(paths)?
+            .iter()
+            .any(|s| s.id == id && s.active)
+    {
+        return Err(Error::Message(format!(
+            "Bureau {id} non confirmé par Hyprland."
+        )));
+    }
     Ok(DesktopShellSwitchReport {
         id: id.to_string(),
         applied: true,
         restarted: restart,
         writes_active_files: true,
-        reason: "shell de bureau basculé".into(),
+        reason: if restart {
+            "bureau visible"
+        } else {
+            "raccourcis configurés, bureau inchangé"
+        }
+        .into(),
         output: combined,
     })
 }
 
 fn validate_shell_id(id: &str) -> Result<()> {
-    if id.is_empty()
+    if id.len() > 64
+        || !id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        || matches!(id, "active" | "common" | "backups")
         || id.contains("..")
         || !id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
     {
-        return Err(Error::Message(format!("identifiant de shell invalide : {id}")));
+        return Err(Error::Message(format!(
+            "identifiant de shell invalide : {id}"
+        )));
     }
     Ok(())
 }
@@ -194,12 +296,6 @@ fn shells_root(paths: &AppPaths) -> PathBuf {
         }
     }
     xdg_config_root(paths).join("omarchy/shells")
-}
-
-fn resolve_active_id(root: &Path) -> Option<String> {
-    let link = root.join("active");
-    let target = fs::read_link(&link).ok()?;
-    target.file_name().map(|n| n.to_string_lossy().to_string())
 }
 
 fn find_omarchy_shells_bin(paths: &AppPaths) -> Option<PathBuf> {
