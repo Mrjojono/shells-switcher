@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # omarchy-shells — switch between Quickshell desktop-shell variants on Omarchy.
 #
-# The visible instance is detected via Quickshell and Hyprland. `use` regenerates four
-# thin shim files in ~/.config/hypr/custom/ so Hyprland always loads exactly one
-# variant, while these hand-written pieces stay yours:
+# Omarchy 4.6 reads a session-specific selection via hypr/bindings.lua.
+# Older configurations use four generated files in ~/.config/hypr/custom/:
 #
 #   ~/.config/hypr/custom/rules.lua      (window rules, untouched)
 #   ~/.config/hypr/custom/general.lua    (untouched)
@@ -16,12 +15,14 @@
 
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.1.0-rc.1"
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 ROOT="${OMARCHY_SHELLS_HOME:-$CONFIG_HOME/omarchy/shells}"
 QS_ROOT="$CONFIG_HOME/quickshell"
 HYPR_CUSTOM="$CONFIG_HOME/hypr/custom"
+BINDINGS="$CONFIG_HOME/hypr/bindings.lua"
+HOOK='do local p = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/omarchy/shells/common/omarchy.lua"; if o.cmd_present(p) then dofile(p) end end -- omarchy-shells:managed'
 ACTIVE_LINK="$ROOT/active"
 SHIM_MARKER="Généré par omarchy-shells"
 
@@ -119,7 +120,128 @@ current() {
   return 1
 }
 
-# ---------------------------------------------------------------- shims
+# ---------------------------------------------------------------- Omarchy 4.6
+
+modern_hypr() {
+  grep -qF 'omarchy-shells:managed' "$BINDINGS" 2>/dev/null ||
+    grep -Eq "^[[:space:]]*require[ (]+[\"']default\\.hypr\\.omarchy[\"']" "$CONFIG_HOME/hypr/hyprland.lua" 2>/dev/null
+}
+
+hook_installed() {
+  [[ $ROOT == "$CONFIG_HOME/omarchy/shells" && -f $ROOT/common/omarchy.lua &&
+     -x $HOME/.local/bin/omarchy-shells ]] && grep -qxF "$HOOK" "$BINDINGS" 2>/dev/null
+}
+
+# Check what the compositor actually loaded. File presence alone is not enough.
+check_binds() {
+  timeout 3 hyprctl -j binds | jq -e --arg variant "${1-}" '
+    def matches($mods; $key; $desc):
+      [.[] | select(.modmask == $mods and (.key | ascii_upcase) == $key and (.submap // "") == "")]
+      | length == 1 and .[0].description == $desc;
+    matches(73; "S"; "Shell: Changer de shell") and matches(73; "N"; "Shell: Variante suivante") and
+    (if $variant == "caelestia" then
+       matches(64; "SPACE"; "Caelestia: Launcher") and matches(64; "ESCAPE"; "Caelestia: Session")
+     elif $variant != "" then all(.[]; (.description // "") | startswith("Caelestia: ") | not)
+     else true end)' >/dev/null
+}
+
+integration_issue() {
+  modern_hypr || return 0
+  if ! hook_installed; then
+    echo "Intégration Hyprland absente : lance omarchy-shells integrate."
+  elif ! check_binds; then
+    echo "Raccourcis du sélecteur absents ou en conflit dans Hyprland."
+  fi
+}
+
+cmd_integrate() (
+  local action=${1:-enable} backup tmp errors
+  [[ $action == enable || $action == --remove ]] || die "usage: omarchy-shells integrate [--remove]"
+  [[ $ROOT == "$CONFIG_HOME/omarchy/shells" && -f $BINDINGS && ! -L $BINDINGS ]] ||
+    die "registre standard et fichier bindings.lua non symbolique requis"
+  umask 077
+  exec 9>>"$ROOT/.switch.lock"
+  flock -n 9 || die "une bascule est déjà en cours"
+  if grep -qF 'omarchy-shells:managed' "$BINDINGS"; then
+    [[ $(grep -cF 'omarchy-shells:managed' "$BINDINGS") == 1 ]] && grep -qxF "$HOOK" "$BINDINGS" ||
+      die "intégration modifiée ou dupliquée : vérifie $BINDINGS"
+    if [[ $action == enable ]]; then
+      hook_installed && check_binds || die "intégration présente mais inactive : vérifie omarchy-shells doctor"
+      ok "Intégration déjà active"
+      return
+    fi
+  elif [[ $action == --remove ]]; then
+    return 0
+  else
+    modern_hypr && [[ -f $ROOT/common/omarchy.lua && -x $HOME/.local/bin/omarchy-shells ]] ||
+      die "Omarchy Lua et installation utilisateur requis"
+    timeout 3 hyprctl -j binds | jq -e 'type == "array" and all(.[];
+      .modmask != 73 or (.key | ascii_upcase | IN("S","N") | not))' >/dev/null ||
+      die "session inaccessible ou Super+Alt+Maj+S/N déjà utilisé"
+  fi
+  errors=$(hyprctl configerrors) || die "Hyprland injoignable"
+  [[ $action == --remove || -z ${errors//[[:space:]]/} ]] || die "$errors"
+  mkdir -p "$ROOT/.backups"
+  backup=$(mktemp -d "$ROOT/.backups/integration.XXXXXXXX")
+  cp -p "$BINDINGS" "$backup/bindings.lua"
+  info "Sauvegarde : $backup/bindings.lua"
+  tmp=$(mktemp "$BINDINGS.XXXXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  if [[ $action == enable ]]; then
+    awk '1' "$BINDINGS" > "$tmp"
+    printf '%s\n' "$HOOK" >> "$tmp"
+  else
+    awk '!/omarchy-shells:managed/' "$BINDINGS" > "$tmp"
+  fi
+  chmod --reference="$BINDINGS" "$tmp"
+  cmp -s "$BINDINGS" "$backup/bindings.lua" || die "bindings.lua a changé, réessaie"
+  rollback_integration() {
+    trap - EXIT INT TERM HUP
+    cp -p "$backup/bindings.lua" "$tmp"
+    mv -T "$tmp" "$BINDINGS"
+    reload_hypr || warn "vérifie hyprctl configerrors"
+    warn "fichier précédent restauré"
+  }
+  trap rollback_integration EXIT
+  trap 'exit 1' INT TERM HUP
+  mv -T "$tmp" "$BINDINGS"
+  if ! reload_hypr || { [[ $action == enable ]] && ! check_binds; }; then
+    die "intégration refusée"
+  fi
+  trap - EXIT INT TERM HUP
+  if [[ $action == --remove ]]; then
+    rm -f "$ROOT/.bindings"
+    ok "Intégration retirée"
+  else
+    ok "Raccourcis vérifiés ; reprise du dernier bureau à la connexion"
+  fi
+)
+
+# Never race Omarchy's own launcher. A lock, an explicit switch or an
+# unrecognised session takes precedence over automatic login restoration.
+restore_login() {
+  local dest target generation="" deadline=$((SECONDS + 60))
+  [[ -n ${HYPRLAND_INSTANCE_SIGNATURE-} && -L $ACTIVE_LINK && -f $ROOT/.bindings ]] || return 0
+  dest=$(readlink "$ACTIVE_LINK")
+  target=${dest##*/}
+  [[ $target != ii && $dest == "$ROOT/$target" ]] || return 0
+  valid_name "$target" && hook_installed || return 1
+  [[ ! -f $ROOT/.switch.lock ]] || generation=$(<"$ROOT/.switch.lock")
+  mkdir -p "$ROOT/.logs"
+  exec >>"$ROOT/.logs/login.log" 2>&1
+  printf '%(%FT%T%z)T Reprise : %s\n' -1 "$target"
+  while (( SECONDS < deadline )); do
+    if visible_pid "$(qs_dir ii)" >/dev/null &&
+       [[ $(timeout 2 quickshell ipc -p "$(qs_dir ii)" call shell desktopReady 2>/dev/null) == true ]]; then
+      apply_switch "$target" 1 --login "$generation"
+      return
+    fi
+    sleep 1
+  done
+  warn "Bureau natif non prêt, reprise annulée"
+}
+
+# ---------------------------------------------------------------- legacy shims
 
 backup_shims() {
   local need=0 f
@@ -179,13 +301,14 @@ reload_hypr() {
     hyprctl reload >/dev/null 2>&1 || { warn "hyprctl reload a échoué"; return 1; }
     sleep 0.4
     local errs
-    errs=$(hyprctl configerrors 2>/dev/null || true)
+    errs=$(hyprctl configerrors 2>/dev/null) || return 1
     if [[ -n ${errs//[[:space:]]/} ]]; then
       warn "Hyprland signale des erreurs de configuration :"
       printf '%s\n' "$errs" | sed 's/^/    /' >&2
       return 1
     fi
   else
+    if modern_hypr; then warn "Hyprland injoignable"; return 1; fi
     warn "Hyprland injoignable : config non rechargée (les binds suivront à la prochaine session)"
   fi
 }
@@ -304,7 +427,8 @@ cmd_list() {
   mapfile -t names < <(variant_names)
 
   if (( json )); then
-    local first=1 n act ins issues
+    local first=1 n act ins issues integration
+    integration=$(integration_issue)
     printf '['
     for n in "${names[@]}"; do
       act=false; ins=false
@@ -313,6 +437,9 @@ cmd_list() {
       (( first )) || printf ','
       first=0
       issues=$(check_variant "$n")
+      if [[ $n != ii && -n $integration ]]; then
+        issues="${issues:+$issues$'\n'}$integration"
+      fi
       jq -cn --arg name "$n" --argjson active "$act" --argjson installed "$ins" \
         --arg issues "$issues" '{name:$name,active:$active,installed:$installed,issues:($issues|split("\n"))}'
     done
@@ -348,22 +475,77 @@ cmd_current() {
   printf '%s\n' "$cur"
 }
 
-# Runs in cmd_use's subshell, including on a failed reload or interruption.
+# The random snapshot basename doubles as a generation. Only the lock holder
+# writes it; a second use of the same name must also supersede an old watch.
+watch_current() {
+  [[ -f $ROOT/.switch.lock && $(<"$ROOT/.switch.lock") == "$2" &&
+     -L $ACTIVE_LINK && -d $ACTIVE_LINK && $(readlink "$ACTIVE_LINK") == "$ROOT/$1" ]]
+}
+
+# Absence must be positively confirmed. A failed filtered `list -p`, a layer
+# temporarily disappearing, or another Quickshell surface isn't a crash.
+watch_state() {
+  local instances
+  timeout 2 hyprctl -j locked | jq -e '.locked == false' >/dev/null ||
+    { echo unsafe; return; }
+  # Without --all Quickshell only looks for a configuration named "default".
+  # Some versions return this literal instead of [] even in JSON mode.
+  instances=$(LC_ALL=C.UTF-8 timeout 2 quickshell list --all -j) || return 1
+  [[ $instances != 'No running instances.' ]] || instances='[]'
+  timeout 2 hyprctl -j layers |
+    jq -er --argjson instances "$instances" --argjson pid "$1" --arg file "$2" '
+      select(type == "object" and length > 0 and all(.[]; .levels | type == "object" or type == "array")) |
+      select(all(.[].levels[]; type == "array")) |
+      select($instances | type == "array" and all(.[]; (.pid | type == "number") and (.config_path | type == "string"))) |
+      [.[].levels[][].pid] as $visible |
+      if ($visible | index($pid)) or any($instances[]; .config_path == $file) then "present"
+      elif any($instances[]; .pid as $p | $visible | index($p)) then "other"
+      else "missing" end'
+}
+
+watch_switch() {
+  local target=$1 previous=$2 generation=$3 pid=$4 file state misses=0 deadline=$((SECONDS + 30))
+  valid_name "$target" && valid_name "$previous" && [[ $pid =~ ^[1-9][0-9]*$ &&
+    $generation =~ ^\.switch\.[[:alnum:]]{8}$ && -n ${HYPRLAND_INSTANCE_SIGNATURE-} ]] ||
+    die "surveillance invalide"
+  file=$(realpath "$(qs_dir "$target")/shell.qml")
+  printf '%(%FT%T%z)T Surveillance : %s (retour : %s)\n' -1 "$target" "$previous"
+  while (( SECONDS < deadline )); do
+    sleep 1
+    watch_current "$target" "$generation" || { info "$target : surveillance remplacée"; return; }
+    state=$(watch_state "$pid" "$file") || state=unknown
+    case $state in
+      unsafe) info "$target : session verrouillée ou injoignable"; return ;;
+      other) info "$target : autre bureau visible"; return ;;
+      missing) (( ++misses )) ;;
+      *) misses=0 ;;
+    esac
+    if (( misses >= 3 && SECONDS < deadline )); then
+      info "$target disparu : tentative de retour vers $previous"
+      apply_switch "$previous" 1 "$target" "$generation" "$pid" "$file"
+      ok "Bureau précédent restauré : $previous"
+      return
+    fi
+  done
+  info "$target : fin de surveillance sans restauration"
+}
+
+# Runs in apply_switch's subshell, including on a failed reload or interruption.
 rollback_switch() {
   trap - EXIT INT TERM HUP
   set +e
   local f
   if (( changed )); then
-    for f in env.lua variables.lua keybinds.lua execs.lua; do
+    for f in "${files[@]}"; do
       if [[ -f $snapshot/$f ]]; then
-        cp -a "$snapshot/$f" "$HYPR_CUSTOM/$f"
+        cp -a "$snapshot/$f" "$state_dir/$f"
       else
-        rm -f "$HYPR_CUSTOM/$f"
+        rm -f "$state_dir/$f"
       fi
     done
     reload_hypr
   fi
-  if (( switching )); then
+  if (( switching )) && [[ -z $watched ]]; then
     stop_shell "$name" >/dev/null 2>&1
     if [[ -n $previous ]] && { visible_pid "$(qs_dir "$previous")" >/dev/null || start_shell "$previous"; }; then
       warn "Bureau précédent restauré : $previous"
@@ -378,7 +560,7 @@ rollback_switch() {
   exit 1
 }
 
-cmd_use() (
+cmd_use() {
   local name="" restart=1
   while [[ $# -gt 0 ]]; do
     case $1 in
@@ -390,21 +572,64 @@ cmd_use() (
 
   [[ -n $name ]] || die "usage: omarchy-shells use <variante> [--no-restart]"
   valid_name "$name" || die "nom invalide: $name"
+  apply_switch "$name" "$restart"
+}
 
-  local dir issues previous snapshot f post changed=0 switching=0
+apply_switch() (
+  local name=$1 restart=$2 watched=${3-} previous="" pid=""
+  local dir issues snapshot f post state changed=0 switching=0
+  local modern=0 login=0 already_visible=0 state_dir=$HYPR_CUSTOM
+  local -a files=(env.lua variables.lua keybinds.lua execs.lua)
+  if [[ $watched == --login ]]; then login=1; watched=""; fi
+  if modern_hypr; then
+    modern=1
+    state_dir=$ROOT
+    files=(.bindings)
+  fi
   dir=$(variant_dir "$name")
   [[ -f "$dir/manifest.conf" ]] || die "variante inconnue: $name (voir: omarchy-shells list)"
 
   umask 077
-  exec 9>"$ROOT/.switch.lock"
+  exec 9>>"$ROOT/.switch.lock"
   flock -n 9 || die "une bascule est déjà en cours"
+  if (( login )); then
+    [[ $(<"$ROOT/.switch.lock") == "$4" && $(readlink "$ACTIVE_LINK") == "$dir" ]] ||
+      die "reprise annulée : sélection modifiée"
+  fi
+  if [[ -n $watched ]]; then
+    watch_current "$watched" "$4" || die "$watched : surveillance remplacée"
+  fi
   issues=$(check_variant "$name")
   [[ -z $issues ]] || die "$issues"
   post=$(mget "$dir" POST_SWITCH)
-  previous=$(current || true)
+  if [[ -z $watched ]]; then
+    previous=$(current || true)
+    if (( login )) && [[ $previous != ii ]]; then die "reprise annulée : bureau modifié"; fi
+    if (( restart )) && [[ $previous == "$name" ]]; then
+      if (( ! modern )); then
+        : > "$ROOT/.switch.lock"
+        ok "$name déjà visible"
+        return 0
+      fi
+      # Repair the bindings/selection without stopping a healthy desktop.
+      already_visible=1
+    fi
+  fi
+  if (( modern )); then
+    [[ -n ${HYPRLAND_INSTANCE_SIGNATURE-} ]] || die "session Hyprland absente"
+    if [[ $name != ii ]]; then
+      issues=$(integration_issue)
+      [[ -z $issues ]] || die "$issues"
+      if (( restart )) && [[ -z $previous && -z $watched ]]; then
+        die "aucun bureau de secours visible : démarre d'abord Omarchy"
+      fi
+      local errors
+      errors=$(hyprctl configerrors) || die "Hyprland injoignable"
+      [[ -z ${errors//[[:space:]]/} ]] || die "configuration Hyprland déjà en erreur : $errors"
+    fi
+  fi
   if (( restart )); then
-    [[ $previous != "$name" ]] || { ok "$name déjà visible"; return 0; }
-    hyprctl -j locked | jq -e '.locked == false' >/dev/null ||
+    timeout 2 hyprctl -j locked | jq -e '.locked == false' >/dev/null ||
       die "session verrouillée ou état inconnu : bascule refusée"
     if [[ -n $previous && $name != ii ]]; then
       issues=$(check_variant "$previous")
@@ -412,28 +637,44 @@ cmd_use() (
     fi
   fi
 
-  for f in env.lua variables.lua keybinds.lua execs.lua; do
-    [[ ! -L $HYPR_CUSTOM/$f ]] || die "lien symbolique refusé : $HYPR_CUSTOM/$f"
+  for f in "${files[@]}"; do
+    [[ ! -L $state_dir/$f ]] || die "lien symbolique refusé : $state_dir/$f"
   done
-  backup_shims
+  (( modern )) || backup_shims
   mkdir -p "$ROOT/.logs"
   snapshot=$(mktemp -d "$ROOT/.switch.XXXXXXXX")
-  for f in env.lua variables.lua keybinds.lua execs.lua; do
-    [[ ! -f $HYPR_CUSTOM/$f ]] || cp -a "$HYPR_CUSTOM/$f" "$snapshot/"
+  for f in "${files[@]}"; do
+    [[ ! -f $state_dir/$f ]] || cp -a "$state_dir/$f" "$snapshot/"
   done
   trap rollback_switch EXIT
   trap 'exit 1' INT TERM HUP
 
-  if (( restart )); then
+  # Recheck under the switch lock immediately before recovery. Never stop a
+  # newly visible shell or arm another watchdog from the recovery path.
+  if [[ -n $watched ]]; then
+    state=$(watch_state "$5" "$6") && [[ $state == missing ]] && watch_current "$watched" "$4" ||
+      die "restauration annulée : bureau ou session modifié"
+  fi
+  printf '%s\n' "${snapshot##*/}" > "$ROOT/.switch.lock"
+  if (( restart && ! already_visible )); then
     switching=1
     [[ -z $previous ]] || stop_shell "$previous" || die "arrêt impossible : $previous"
     start_shell "$name" || die "échec de démarrage : $name"
   fi
   changed=1
-  write_shims "$name" "$dir"
+  if (( modern )); then
+    printf '%s\n%s\n' "$HYPRLAND_INSTANCE_SIGNATURE" "$name" > "$snapshot/new"
+    mv -T "$snapshot/new" "$ROOT/.bindings"
+  else
+    write_shims "$name" "$dir"
+  fi
   reload_hypr || die "configuration Hyprland refusée"
+  if (( modern )) && ! check_binds "$name"; then
+    if [[ $name != ii ]] || (( ! restart )); then die "raccourcis non chargés dans Hyprland"; fi
+    warn "bureau natif prioritaire : vérifie omarchy-shells doctor"
+  fi
   if (( restart )); then
-    visible_pid "$(qs_dir "$name")" >/dev/null || die "bureau perdu après rechargement"
+    pid=$(visible_pid "$(qs_dir "$name")") || die "bureau perdu après rechargement"
     ln -sfnT "$dir" "$ACTIVE_LINK"
     ok "Bureau visible : $name"
   else
@@ -441,9 +682,14 @@ cmd_use() (
   fi
   trap - EXIT INT TERM HUP
   rm -rf -- "$snapshot"
-  if (( restart )) && [[ -n $post ]]; then
+  if (( switching && ! login )) && [[ -n $post && -z $watched ]]; then
     info "${D}→ post-switch: $post${R}"
     ( cd "$dir" && bash -lc "$post" ) 9>&- || warn "post-switch a échoué"
+  fi
+  if (( switching )) && [[ -n $previous && -n ${HYPRLAND_INSTANCE_SIGNATURE-} ]]; then
+    # Do not keep the lock, terminal, or the calling UI's output pipes open.
+    setsid -f timeout -k 5 120 bash "$0" _watch "$name" "$previous" "${snapshot##*/}" "$pid" \
+      9>&- </dev/null >>"$ROOT/.logs/watchdog.log" 2>&1 || warn "surveillance non démarrée"
   fi
 
   return 0
@@ -532,7 +778,10 @@ cmd_doctor() {
   [[ -d $ROOT ]] || { warn "registre absent: $ROOT"; fail=1; }
 
   if [[ -L $ACTIVE_LINK ]]; then
-    if [[ -d $ACTIVE_LINK ]]; then ok "lien actif valide"
+    if [[ -n $cur && ! $ACTIVE_LINK -ef $ROOT/$cur ]]; then
+      warn "sélection enregistrée différente du bureau visible : $(readlink "$ACTIVE_LINK")"
+      fail=1
+    elif [[ -d $ACTIVE_LINK ]]; then ok "lien actif valide"
     else warn "lien actif cassé: $(readlink "$ACTIVE_LINK")"; fail=1; fi
   else
     warn "aucun lien actif (normal avant le premier use)"
@@ -571,25 +820,39 @@ cmd_doctor() {
   done < <(variant_names)
   [[ -n $cur ]] || { warn "aucun bureau du registre visible"; fail=1; }
 
-  local f
-  for f in env.lua variables.lua keybinds.lua execs.lua; do
-    if [[ -f "$HYPR_CUSTOM/$f" ]] && grep -q "$SHIM_MARKER" "$HYPR_CUSTOM/$f"; then
-      ok "shim $f"
+  if modern_hypr; then
+    issues=$(integration_issue)
+    if [[ -n $issues ]]; then
+      warn "$issues"; fail=1
+    elif ! check_binds "$cur"; then
+      warn "raccourcis incohérents avec le bureau visible : $cur"; fail=1
     else
-      warn "shim $f absent ou non généré (lance: omarchy-shells use ${cur:-<variante>})"
-      fail=1
+      ok "Omarchy Lua : sélecteur et raccourcis vérifiés dans Hyprland"
     fi
-  done
+  else
+    for f in env.lua variables.lua keybinds.lua execs.lua; do
+      if [[ -f "$HYPR_CUSTOM/$f" ]] && grep -q "$SHIM_MARKER" "$HYPR_CUSTOM/$f"; then
+        ok "shim $f"
+      else
+        warn "shim $f absent ou non généré (lance: omarchy-shells use ${cur:-<variante>})"
+        fail=1
+      fi
+    done
+    check_binds || { warn "raccourcis du sélecteur non détectés"; fail=1; }
+  fi
 
   if has hyprctl && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE-} ]]; then
     local errs
-    errs=$(hyprctl configerrors 2>/dev/null || true)
-    if [[ -n ${errs//[[:space:]]/} ]]; then
+    if ! errs=$(hyprctl configerrors 2>/dev/null); then
+      warn "Hyprland injoignable"; fail=1
+    elif [[ -n ${errs//[[:space:]]/} ]]; then
       warn "erreurs Hyprland:"; printf '%s\n' "$errs" | sed 's/^/    /'
       fail=1
     else
       ok "config Hyprland sans erreur"
     fi
+  else
+    warn "session Hyprland indisponible"; fail=1
   fi
 
   info ""
@@ -794,8 +1057,9 @@ ${B}USAGE${R}
 ${B}COMMANDES${R}
   list [--json]          Variantes du registre (--json pour le widget)
   current                Nom de la variante active
+  integrate [--remove]   Active ou retire les raccourcis et la reprise Omarchy 4.6
   use <nom> [--no-restart]
-                         Active une variante : shims, reload Hyprland, restart shell
+                         Active une variante ou seulement ses raccourcis
   next                   Passe à la variante suivante
   choose                 Sélecteur interactif (fzf / gum / menu numéroté)
   install <url|nom> [--name N] [--qs-config C] [--force] [--with-packages] [--plain]
@@ -828,7 +1092,10 @@ main() {
   case $cmd in
     list)     cmd_list "$@" ;;
     current)  cmd_current "$@" ;;
+    integrate) cmd_integrate "$@" ;;
+    _restore) restore_login ;;
     use)      cmd_use "$@" ;;
+    _watch)   watch_switch "$@" ;;
     next)     cmd_next "$@" ;;
     choose)   cmd_choose "$@" ;;
     install)  cmd_install "$@" ;;

@@ -20,6 +20,8 @@ pub struct FileDiff {
     pub strategy: String,
     pub source_path: String,
     pub target_path: String,
+    pub source_sha256: Option<String>,
+    pub target_sha256: Option<String>,
     pub relation: String,
     pub review_required: bool,
     pub blocks_apply: bool,
@@ -104,7 +106,7 @@ pub fn compare(
             (_, Some(None)) | (Some(None), _) => {
                 ("unreadable".into(), true, true, String::new(), None)
             }
-            (Some(_), None) => ("target_missing".into(), true, false, String::new(), None),
+            (Some(Some(text)), None) => ("target_missing".into(), true, false, diff::unified("", text), None),
             (Some(Some(source_text)), Some(Some(target_text))) if source_text == target_text => {
                 ("identical".into(), false, false, String::new(), None)
             }
@@ -145,6 +147,9 @@ pub fn compare(
         strategy: strategy.to_string(),
         source_path: source.display().to_string(),
         target_path: target.display().to_string(),
+        // Hash the bytes actually compared, including changes outside a truncated diff.
+        source_sha256: source_text.flatten().map(|s| crate::transaction::sha256_bytes(s.as_bytes())),
+        target_sha256: target_text.flatten().map(|s| crate::transaction::sha256_bytes(s.as_bytes())),
         relation,
         review_required,
         blocks_apply,

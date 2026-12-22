@@ -58,6 +58,17 @@ struct Layer {
     dependencies: Vec<(String, String, String)>,
 }
 
+pub(crate) fn profile_chain(
+    root_id: &str,
+    load: impl Fn(&str) -> Result<ProfileDefinition>,
+) -> Result<Vec<ProfileDefinition>> {
+    let mut chain_defs = Vec::new();
+    let mut visiting = Vec::new();
+    let mut visited = std::collections::BTreeSet::new();
+    collect_chain(root_id, &load, &mut visiting, &mut visited, &mut chain_defs)?;
+    Ok(chain_defs)
+}
+
 pub fn resolve(
     root_id: &str,
     load: impl Fn(&str) -> Result<ProfileDefinition>,
@@ -65,10 +76,7 @@ pub fn resolve(
     arch: &str,
     detected: &[DetectedComponent],
 ) -> Result<ResolvedProfile> {
-    let mut chain_defs = Vec::new();
-    let mut visiting = Vec::new();
-    let mut visited = std::collections::BTreeSet::new();
-    collect_chain(root_id, &load, &mut visiting, &mut visited, &mut chain_defs)?;
+    let chain_defs = profile_chain(root_id, load)?;
     let chain: Vec<String> = chain_defs.iter().map(|item| item.id.clone()).collect();
 
     let mut layers: BTreeMap<String, Layer> = BTreeMap::new();

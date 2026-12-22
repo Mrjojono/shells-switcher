@@ -6,6 +6,7 @@ use linux_customizer::{Engine, Result};
 #[derive(Parser)]
 #[command(
     name = "linux-customizer",
+    version,
     about = "Moteur de personnalisation Linux. L'application des fichiers exige --approve."
 )]
 struct Cli {
@@ -124,6 +125,9 @@ enum ProfileCommand {
         id: String,
         #[arg(long)]
         approve: bool,
+        /// Refuse l’écriture si le plan ou les fichiers ont changé.
+        #[arg(long)]
+        plan_id: Option<String>,
     },
 }
 
@@ -249,8 +253,11 @@ fn run(cli: Cli) -> Result<()> {
             ProfileCommand::Resolve { id } => emit(cli.json, &engine.resolve_profile(&id)?),
             ProfileCommand::Diff { id } => emit(cli.json, &engine.diff_profile(&id)?),
             ProfileCommand::Plan { id } => emit(cli.json, &engine.plan_profile(&id)?),
-            ProfileCommand::Apply { id, approve } => {
-                let report = engine.apply_profile(&id, approve)?;
+            ProfileCommand::Apply { id, approve, plan_id } => {
+                let report = match plan_id {
+                    Some(plan_id) => engine.apply_reviewed_profile(&id, &plan_id, approve)?,
+                    None => engine.apply_profile(&id, approve)?,
+                };
                 emit(cli.json, &report)?;
                 if report.applied {
                     Ok(())
@@ -307,7 +314,7 @@ fn run(cli: Cli) -> Result<()> {
             ContextCommand::Use { id } => emit(cli.json, &engine.use_context(&id)?),
             ContextCommand::Apply { id, approve } => {
                 let chosen = engine.use_context(&id)?;
-                let report = engine.apply_profile(&chosen.profile, approve)?;
+                let report = engine.apply_plan(&chosen.plan, approve)?;
                 emit(cli.json, &report)?;
                 if report.applied {
                     Ok(())

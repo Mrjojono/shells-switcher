@@ -1,12 +1,125 @@
-# omarchy-shells
+# Shells Switcher
 
-Bascule entre plusieurs **shells Quickshell** sur Omarchy (Caelestia, le shell
-natif d’Omarchy et les variantes que tu installeras), sans réécrire ta config à la main à
-chaque fois.
+[![CI](https://github.com/Mrjojono/shells-switcher/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mrjojono/shells-switcher/actions/workflows/ci.yml)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-168443)](LICENSE)
 
-> Statut : projet prêt à tester. Rien n'est activé tant que tu ne lances pas
-> `omarchy-shells use <nom>`. Ta config actuelle est sauvegardée avant la
-> première bascule.
+Passe du bureau natif d’[Omarchy](https://omarchy.org/) à
+[Caelestia](https://github.com/caelestia-dots/shell) sans te déconnecter.
+Gère séparément tes profils de terminal, compare les fichiers avant de les
+appliquer et retrouve les sauvegardes dans une interface locale.
+
+[English quick start](docs/desktop.md) · [Installation](#démarrage-rapide) ·
+[Profils](docs/usage.md) · [Dépannage](#dépannage) ·
+[Contribuer](CONTRIBUTING.md) · [Discussions](https://github.com/Mrjojono/shells-switcher/discussions)
+
+![Systèmes : Omarchy actif, Caelestia prêt et deux profils de configuration](docs/screenshots/systems.png)
+
+**Préversion pour Omarchy 4.6.1.** Projet communautaire indépendant. Les captures
+montrent l’interface réelle avec des données de démonstration. Pour une première
+bascule, utilise une session de test et lis la [procédure de retour](#test-rapide).
+
+<details>
+<summary>Voir la confirmation de bascule et l’historique des sauvegardes</summary>
+
+La confirmation indique ce qui va changer et d’où vient le code du bureau.
+
+![Confirmation de l’activation de Caelestia avec l’adresse de son dépôt](docs/screenshots/switch.png)
+
+L’historique distingue les sauvegardes de profils et de thèmes.
+
+![Historique en thème clair avec date, nombre de fichiers et action Restaurer](docs/screenshots/history.png)
+
+</details>
+
+## Bureau ou profil ?
+
+- **Bureau** : `omarchy-shells` bascule la barre, le lanceur, les notifications
+  et les raccourcis Hyprland. `ii` désigne le bureau natif d’Omarchy 4.6.1.
+- **Profil** : `linux-customizer` gère les fichiers de Bash, Zsh, Fish, Starship,
+  Kitty, Hyprland et Waybar. Appliquer un profil ne lance pas un autre bureau.
+
+L’installation n’active aucun bureau. Le registre fournit les adaptateurs
+Omarchy et Caelestia, pas les sources ni les dépendances de Caelestia.
+
+## Démarrage rapide
+
+Pour la bascule : Omarchy avec Hyprland, Quickshell (`quickshell` et `qs`),
+Bash, `jq`, Git, `pacman`, GNU coreutils et util-linux. Python 3 ajoute
+l’entrée du menu. Le moteur de profils peut fonctionner seul, sans Omarchy.
+Les commandes suivantes s’exécutent **sans `sudo`**.
+
+### Depuis une release Linux x86-64
+
+Télécharge le `.tar.gz` **et** le `.tar.gz.sha256` de la même
+[release](https://github.com/Mrjojono/shells-switcher/releases).
+Choisis l’archive `shells-switcher-v…-linux-x86_64`, pas « Source code ».
+Si aucune version n’a encore été publiée, utilise les [sources](#depuis-les-sources).
+
+```bash
+# Depuis le dossier des téléchargements, adapte la version.
+archive=shells-switcher-v0.1.0-rc.1-linux-x86_64.tar.gz
+sha256sum --check "$archive.sha256" && tar -xzf "$archive"
+cd "${archive%.tar.gz}"
+./install.sh --dry-run
+./install.sh
+sh packaging/install-user.sh
+```
+
+Le binaire précompilé cible Linux GNU x86-64 (construction sur Ubuntu 24.04).
+Pas besoin de Rust. En cas d’incompatibilité avec la glibc locale, compile
+depuis les sources.
+
+### Depuis les sources
+
+Avec Rust stable, Cargo et un compilateur C pour le moteur :
+
+```bash
+git clone https://github.com/Mrjojono/shells-switcher.git
+cd shells-switcher
+./install.sh --dry-run
+./install.sh                  # sélecteur, registre, widget et menu
+sh packaging/install-user.sh  # moteur Rust et interface intégrée
+```
+
+### Relier le sélecteur à Omarchy 4.6
+
+Depuis la session Hyprland, après l’installation (archive ou sources) :
+
+```bash
+~/.local/bin/omarchy-shells integrate
+~/.local/bin/omarchy-shells doctor
+```
+
+`integrate` sauvegarde `~/.config/hypr/bindings.lua`, ajoute une ligne gérée,
+recharge Hyprland et vérifie les raccourcis réels. En cas d’échec, le fichier
+précédent est restauré. Aucun bureau n’est arrêté. Pour retirer cette liaison :
+`omarchy-shells integrate --remove`. Le gestionnaire de profils seul n’en a pas besoin.
+
+### Ouvrir l’interface
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+omarchy-shells --version
+linux-customizer --version
+linux-customizer ui
+```
+
+Ouvre l’adresse `http://127.0.0.1:…` affichée dans le terminal. Arrête le
+serveur avec `Ctrl+C`. Après une mise à jour, relance-le : la page est
+intégrée au binaire.
+
+1. Dans **Systèmes → Bureaux Quickshell**, vérifie le badge **Actif**.
+   Clique sur **Installer** ou **Ajouter par lien**, puis **Revérifier**.
+2. Résous les dépendances signalées. **Activer** demande une confirmation
+   distincte. Ne lance que du QML provenant d’une source de confiance.
+3. Pour tes outils, **Sélectionner** choisit le profil utilisé par Apparence
+   et Outils, **Aperçu** compare les fichiers et **Appliquer** demande
+   confirmation. Si le plan change, l’application refuse l’écriture :
+   relance **Aperçu** et vérifie les différences.
+4. Dans **Historique → Sauvegardes**, une ligne **Profil** restaure les
+   fichiers actifs et une ligne **Thème** restaure les fichiers du profil.
+   La restauration vérifie toutes les copies et refuse les fichiers modifiés
+   entre-temps. Conserve aussi une sauvegarde indépendante.
 
 ---
 
@@ -15,38 +128,38 @@ chaque fois.
 Sur Omarchy, changer de shell ne consiste pas seulement à lancer un autre
 `qs -c <config>`. Il faut aussi :
 
-1. pointer `qsConfig` vers le bon dossier de `~/.config/quickshell/` ;
-2. délier les ~30 raccourcis globaux du shell précédent (`quickshell:*`) et
-   lier ceux du nouveau (`caelestia:*`, etc.) ;
-3. changer `settingsApp` (Nexus chez Caelestia, `settings.qml` chez II) ;
-4. charger les variables d'environnement du shell (Caelestia a besoin de
-   `QML2_IMPORT_PATH` et `CAELESTIA_LIB_DIR`) ;
-5. arrêter uniquement le bureau concerné via Quickshell, vérifier que son
-   remplaçant affiche une surface Hyprland stable et revenir en arrière en cas d’échec.
-
-Tout ça est factorisé dans un **registre de variantes** et trois fichiers
-générés.
+1. identifier le bureau réellement affiché, indépendamment de la sélection enregistrée ;
+2. contrôler les dépendances, puis lancer le nouveau bureau avec son environnement ;
+3. vérifier ses surfaces Wayland et les raccourcis chargés par Hyprland ;
+4. revenir au bureau précédent en cas d’échec et conserver la dernière sélection réussie.
 
 ---
 
-## Installation
+## Mise à jour et désinstallation
 
-```bash
-cd ~/Projects/omarchy-shells
-./install.sh --dry-run     # montre tout ce qui serait fait
-./install.sh               # CLI + registre + widget + entrée de menu
-```
-
-Ce que ça installe :
+Les deux scripts installent par défaut :
 
 | Chemin | Rôle |
 |---|---|
 | `~/.local/bin/omarchy-shells` | le CLI |
+| `~/.local/bin/linux-customizer` | moteur, API et interface locale |
+| `~/.local/bin/linux-customizer-omarchy` | client du moteur |
 | `~/.config/omarchy/shells/` | registre : variantes, fragments, sauvegardes |
 | `~/.config/omarchy/plugins/joan.shell-switcher/` | widget de barre |
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | entrée « Style → Desktop Shell » |
 
 **Aucune modification** de `~/.config/hypr/custom/*` à l'installation.
+
+Pour mettre à jour, relance les deux scripts depuis la nouvelle archive ou
+les sources à jour. Les variantes, `common/*.lua`, `catalog.conf` et
+`personal.lua` existants sont conservés par défaut. Compare les fichiers
+signalés avec la nouvelle version. `./install.sh --force` remplace les
+fichiers fournis, sauf `personal.lua` : sauvegarde tes adaptations avant.
+
+Depuis la session Hyprland, `./uninstall.sh --dry-run` puis `./uninstall.sh`
+retirent la ligne gérée, le sélecteur, le widget et le menu, mais laissent
+le registre, les sauvegardes, les anciens fragments et les deux commandes
+`linux-customizer` et `linux-customizer-omarchy`.
 
 ---
 
@@ -56,9 +169,7 @@ Ce que ça installe :
 omarchy-shells list
 omarchy-shells doctor
 
-# écrit les shims + recharge Hyprland, mais NE TOUCHE PAS au shell en cours
-omarchy-shells use caelestia --no-restart
-
+# Seulement si Caelestia et ses dépendances sont déjà installés :
 # bascule réelle (barre et fond peuvent disparaître pendant la transition)
 omarchy-shells use caelestia
 omarchy-shells use ii
@@ -79,8 +190,10 @@ la session Hyprland même si le switcher ne reconnaît plus le bureau.
 ```
 omarchy-shells list [--json]      variantes du registre, actif marqué *
 omarchy-shells current            nom de la variante active
-omarchy-shells use <nom>          active (shims + hyprctl reload + restart)
-             [--no-restart]       génère tout sans relancer le shell
+omarchy-shells integrate          branche les raccourcis et la reprise à la connexion
+             [--remove]           retire cette intégration
+omarchy-shells use <nom>          active le bureau et ses raccourcis
+             [--no-restart]       change les raccourcis sans basculer ni mémoriser le bureau
 omarchy-shells next               variante suivante
 omarchy-shells choose             sélecteur fzf/gum/menu numéroté
 omarchy-shells install <url|nom>  clone + adaptateur omarchy/ (dépôt de confiance)
@@ -98,9 +211,9 @@ omarchy-shells doctor             diagnostic (shims, shell.qml, doublons)
 | `SUPER + ALT + SHIFT + S` | sélecteur de shell |
 | `SUPER + ALT + SHIFT + N` | variante suivante |
 
-Ils vivent dans `registry/common/keybinds.lua`, donc ils **survivent aux
-changements de variante** — c'est le seul point d'entrée qui marche avec tous
-les shells.
+Sous Caelestia uniquement, `Super+Espace` et `Super+Échap` ouvrent son lanceur
+et son menu de session à la place des menus Omarchy. Revenir à `ii` rétablit
+les affectations natives. `Super+M` et les raccourcis de fenêtres restent inchangés.
 
 ---
 
@@ -109,12 +222,14 @@ les shells.
 ```
 ~/.config/omarchy/shells/
 ├── active -> caelestia/          dernière bascule réussie, pas une preuve d’activité
+├── .bindings                     session et variante des raccourcis Omarchy 4.6
 ├── .logs/<variante>.log          sortie du dernier lancement
 ├── personal.lua                  préférences perso (fileManager, etc.)
 ├── catalog.conf                  dépôts installables connus
 ├── common/
 │   ├── env.lua
-│   ├── keybinds.lua              raccourcis communs (switch)
+│   ├── omarchy.lua               intégration Omarchy 4.6 et reprise à la connexion
+│   ├── keybinds.lua              anciennes configurations
 │   └── execs.lua
 ├── caelestia/
 │   ├── manifest.conf             QS_CONFIG, LAUNCH, paquets, dépôt
@@ -127,27 +242,17 @@ les shells.
 └── .backups/<date>/              tes anciens fichiers, au premier `use`
 ```
 
-`omarchy-shells use <nom>` régénère **quatre shims** dans
-`~/.config/hypr/custom/` :
+Omarchy 4.6 charge `hypr/bindings.lua` après ses raccourcis par défaut.
+Le module `common/omarchy.lua` lit la sélection de la session courante.
+Il n’exécute pas les anciens fragments Lua des variantes. À la connexion,
+Omarchy démarre normalement. Le sélecteur attend jusqu’à 60 secondes que
+le bureau natif soit visible et prêt, puis tente de réactiver la dernière
+variante choisie si elle diffère de `ii`. Une session verrouillée, un choix
+plus récent ou des dépendances manquantes empêchent cette reprise.
+Journal : `~/.config/omarchy/shells/.logs/login.log`.
 
-```lua
--- custom/keybinds.lua (généré)
--- Généré par omarchy-shells — ne pas éditer à la main.
--- Variante active : caelestia
-if is_file_exists(".../common/keybinds.lua") then dofile(".../common/keybinds.lua") end
-dofile(".../caelestia/keybinds.lua")
-```
-
-Pourquoi quatre fichiers et pas un seul ? À cause de l'ordre de chargement
-d'Omarchy :
-
-- `custom/env.lua` et `custom/variables.lua` sont chargés **avant** les
-  raccourcis par défaut (`hyprland/variables.lua` lit `custom/variables.lua`) ;
-- `custom/execs.lua` et `custom/keybinds.lua` sont chargés **après** les
-  défauts (`hyprland.lua`), donc les `hl.unbind()` fonctionnent.
-
-Mettre tout dans un fichier chargé en dernier casserait `settingsApp` (déjà
-capturé par les binds par défaut) et les exécutions au démarrage.
+Les anciennes configurations qui chargent `~/.config/hypr/custom/` gardent
+les quatre fichiers générés `env.lua`, `variables.lua`, `keybinds.lua` et `execs.lua`.
 
 `custom/rules.lua` et `custom/general.lua` ne sont **jamais** touchés : tes
 règles de fenêtres restent les mêmes quel que soit le shell.
@@ -156,10 +261,9 @@ règles de fenêtres restent les mêmes quel que soit le shell.
 
 ## Ce qui n'est pas automatique
 
-- **Le vocabulaire des raccourcis.** Caelestia expose `caelestia:launcher`,
-  II expose `quickshell:searchToggleRelease`. Aucun outil ne peut deviner le
-  mapping : c'est le travail d'adaptation, fait une fois par variante dans son
-  `keybinds.lua`.
+- **Les raccourcis d’une variante importée.** Sur Omarchy 4.6, seules les
+  correspondances explicites de `common/omarchy.lua` sont utilisées.
+  Les autres variantes gardent les deux raccourcis communs du sélecteur.
 - **Le thème.** Caelestia gère son propre `scheme` et ignore
   `omarchy theme set`. Si tu veux resynchroniser après un switch, mets la
   commande dans `POST_SWITCH` du manifest.
@@ -191,8 +295,16 @@ Les dépendances non déclarées et les imports dynamiques ne sont pas tous dét
 Le badge **Actif** nécessite une instance Quickshell dont le fichier de configuration
 et le PID correspondent à une surface Hyprland. La bascule est refusée si la
 session est verrouillée. En cas d’échec au démarrage ou au rechargement, le CLI
-tente de restaurer le bureau précédent et ses fichiers. Il ne surveille pas les
-plantages après la fin de la commande. Tests sans session : `bash tools/test-switch.sh`.
+tente de restaurer le bureau précédent et ses fichiers.
+
+Après une bascule réelle, si le bureau précédent et la session Hyprland sont
+connus, une surveillance de **30 secondes** démarre en arrière-plan. Si le
+nouveau bureau disparaît trois fois de suite des contrôles, le sélecteur
+revérifie la session et tente un seul retour. Un autre bureau visible, une
+nouvelle bascule ou une session verrouillée ou inaccessible annulent le retour.
+Un processus figé mais toujours présent ou un plantage plus tardif ne sont
+pas couverts. Journal : `~/.config/omarchy/shells/.logs/watchdog.log`.
+Tests sans session : `bash tools/test-switch.sh`.
 
 ### Depuis la ligne de commande
 
@@ -221,9 +333,9 @@ omarchy-shells use mon-shell
 omarchy-shells install https://github.com/toi/mon-shell --name mon-shell
 ```
 
-Le CLI clone le dépôt dans `~/.config/quickshell/mon-shell/`, scaffolde les
-fragments et te laisse adapter `keybinds.lua`. Au minimum, compare les
-raccourcis du nouveau shell à ceux d'II :
+Le CLI clone le dépôt dans `~/.config/quickshell/mon-shell/` et crée les
+fichiers de configuration. Avant de définir des raccourcis, compare ceux du nouveau shell
+aux raccourcis existants :
 
 ```bash
 omarchy menu keybindings --print
@@ -254,7 +366,7 @@ GIT="https://github.com/caelestia-dots/shell"
 
 - Rien n'est écrit dans `/usr/share/omarchy/` : un `omarchy update` ne peut pas
   écraser ce projet.
-- Avant la première bascule, les quatre fichiers `custom/*.lua` existants sont
+- Sur les anciennes configurations, les fichiers `custom/*.lua` concernés sont
   copiés dans `~/.config/omarchy/shells/.backups/<date>/`.
 - `hyprctl configerrors` est vérifié après chaque `hyprctl reload` ; les
   erreurs sont affichées, pas avalées.
@@ -266,10 +378,10 @@ GIT="https://github.com/caelestia-dots/shell"
 
 ## Dépannage
 
-**Deux barres / deux daemons de notification**
+**Deux barres / deux services de notification**
 ```bash
 pgrep -a -x qs
-omarchy-shells use "$(omarchy-shells current)"
+omarchy-shells list --json
 ```
 
 **Le shell ne démarre pas**
@@ -290,3 +402,22 @@ omarchy plugin list | grep shell-switcher
 omarchy plugin enable joan.shell-switcher
 omarchy bar move joan.shell-switcher --section right
 ```
+
+## Contribuer
+
+- [Signaler un bug ou proposer une amélioration](https://github.com/Mrjojono/shells-switcher/issues/new/choose).
+- [Poser une question ou partager une variante](https://github.com/Mrjojono/shells-switcher/discussions).
+- [Tester une modification et ouvrir une pull request](CONTRIBUTING.md).
+- [Signaler un problème de sécurité en privé](SECURITY.md).
+
+La [CI](https://github.com/Mrjojono/shells-switcher/actions/workflows/ci.yml) exécute Clippy, les tests Rust, les bascules
+simulées, les tests Chromium et une installation isolée de l’archive.
+Les branches et pull requests ne publient rien. Un tag `vX.Y.Z` correspondant
+à la version Cargo déclenche la publication après réussite des contrôles.
+Voir la [procédure de validation et de publication](docs/releases.md).
+
+## Licence
+
+Shells Switcher est distribué sous [licence MIT](LICENSE). Omarchy,
+[Quickshell](https://quickshell.org/), [Hyprland](https://hypr.land/) et les
+bureaux installés séparément conservent leurs propres licences.

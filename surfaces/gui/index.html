@@ -395,28 +395,61 @@
       font-weight: 600;
     }
 
-    /* ---------- Confirm Strip ---------- */
-    .confirm-strip {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      flex-wrap: wrap;
-      padding: 14px 18px;
-      border-radius: var(--radius);
+    /* Native modal: the top layer keeps focus and clicks off the page. */
+    html:has(#confirm-dialog[open]) { overflow: hidden; }
+    #confirm-dialog {
+      width: min(460px, calc(100% - 28px));
+      max-width: none;
+      max-height: calc(100dvh - 32px);
+      margin: auto;
+      padding: 0;
+      color: var(--fg);
       background: var(--surface);
-      border: 1px solid var(--accent-border);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 24px 72px rgb(0 0 0 / 32%);
+      overflow-wrap: anywhere;
     }
-    .confirm-strip[hidden] { display: none; }
-    .confirm-copy {
+    #confirm-dialog[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+    #confirm-dialog::backdrop { background: rgb(5 5 7 / 64%); backdrop-filter: blur(3px); }
+    .confirm-body { padding: 24px; overflow: auto; overscroll-behavior: contain; }
+    .confirm-heading { display: flex; align-items: flex-start; gap: 14px; }
+    #confirm-title {
+      flex: 1;
+      font-size: 20px;
+      line-height: 1.3;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      text-wrap: balance;
+      margin: 0;
+    }
+    #confirm-close { width: 36px; height: 36px; padding: 0; margin: -5px -8px 0 0; }
+    #confirm-desc { margin: 12px 0 0; color: var(--fg-muted); line-height: 1.6; }
+    #confirm-details { margin: 18px 0 0; }
+    #confirm-details:empty, .confirm-actions [hidden], #confirm-close[hidden] { display: none; }
+    #confirm-details dt { font-size: 12px; font-weight: 600; }
+    #confirm-details dd { margin: 4px 0 0; color: var(--fg-muted); font: 12px/1.6 var(--font-mono); }
+    #confirm-message:not(:empty) { margin-top: 16px; white-space: pre-wrap; }
+    #confirm-message:focus { outline: none; }
+    .confirm-actions {
       display: flex;
-      flex-direction: column;
-      gap: 2px;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 16px 24px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-subtle);
     }
-    .confirm-copy strong { font-size: 13px; font-weight: 600; }
-    .confirm-copy span { font-size: 12px; color: var(--fg-muted); }
-    .confirm-actions { display: flex; align-items: center; gap: 8px; }
+    .confirm-actions .ui-btn { height: 40px; min-width: 92px; font-size: 14px; }
+    #confirm-dialog[aria-busy="true"] { cursor: progress; }
+    @media (max-width: 430px) {
+      .confirm-body { padding: 20px; }
+      .confirm-actions { padding: 14px 20px; flex-wrap: wrap; }
+      .confirm-actions .ui-btn { flex: 1 0 auto; height: 44px; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      #confirm-dialog[open] { animation: confirm-in 150ms ease-out; }
+      @keyframes confirm-in { from { opacity: .6; transform: translateY(6px); } }
+    }
 
     /* ---------- System Switcher Cards ---------- */
     .cards-grid {
@@ -497,6 +530,7 @@
     }
     .sys-card-actions {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
       width: 100%;
@@ -700,6 +734,7 @@
     .desktop-section details { color: var(--fg-muted); font-size: 12px; }
     .desktop-section summary { cursor: pointer; color: var(--fg); }
     .desktop-section .ui-notice, #flash-slot { white-space: pre-line; overflow-wrap: anywhere; }
+    #flash-slot { scroll-margin-top: 86px; }
     #flash-slot:empty { display: none; }
     @media (max-width: 720px) {
       .app-shell { padding: 12px 14px 48px; }
@@ -726,20 +761,26 @@
       </nav>
     </header>
 
-    <!-- Inline safe confirmation banner -->
-    <section class="confirm-strip" id="confirm-strip" hidden role="alert">
-      <div class="confirm-copy">
-        <strong id="confirm-title"></strong>
-        <span id="confirm-desc"></span>
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-desc confirm-details">
+      <div class="confirm-body">
+        <div class="confirm-heading">
+          <h2 id="confirm-title" aria-live="polite"></h2>
+          <button type="button" class="ui-btn ui-btn--ghost" id="confirm-close" aria-label="Fermer">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+          </button>
+        </div>
+        <p id="confirm-desc"></p>
+        <dl id="confirm-details"></dl>
+        <div id="confirm-message" role="status" tabindex="-1"></div>
       </div>
       <div class="confirm-actions">
-        <button type="button" class="ui-btn ui-btn--ghost" id="confirm-cancel">Annuler</button>
+        <button type="button" class="ui-btn" id="confirm-cancel" autofocus>Annuler</button>
         <button type="button" class="ui-btn ui-btn--accent" id="confirm-ok">Confirmer</button>
       </div>
-    </section>
+    </dialog>
 
     <!-- Feedback notice -->
-    <div id="flash-slot" role="status"></div>
+    <div id="flash-slot" role="status" tabindex="-1"></div>
 
     <!-- Main view -->
     <main id="view-root"></main>
@@ -791,9 +832,7 @@
       catalogQuery: '',
       showCreateForm: false,
       showImport: false,
-      previewProfileId: null,
       previewDiff: null,
-      pendingConfirm: null,
       flash: null
     };
 
@@ -847,6 +886,7 @@
             ${tabs.map((t) => `
               <button type="button" class="ui-subtab" role="tab"
                 aria-selected="${t.id === activeId ? 'true' : 'false'}"
+                tabindex="${t.id === activeId ? 0 : -1}"
                 data-action="subtab" data-group="${esc(group)}" data-tab="${esc(t.id)}">
                 ${esc(t.label)}
               </button>
@@ -966,6 +1006,13 @@
             </div>
             <div class="sys-card-footer">
               <div class="sys-card-actions">
+                ${isActive ? '' : UI.Button({
+                  label: 'Sélectionner',
+                  size: 'sm',
+                  action: 'select-profile',
+                  data: { id: profile.id },
+                  disabled: Boolean(profile.error)
+                })}
                 ${UI.Button({
                   label: 'Aperçu',
                   variant: 'default',
@@ -975,7 +1022,7 @@
                   disabled: Boolean(profile.error)
                 })}
                 ${UI.Button({
-                  label: isActive ? 'Réappliquer' : 'Activer',
+                  label: 'Appliquer',
                   variant: 'primary',
                   size: 'sm',
                   action: 'ask-apply-system',
@@ -993,12 +1040,20 @@
        API Client
        ========================================================================= */
     async function api(method, params = {}) {
-      const res = await fetch('/api', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_version: 1, method, params })
-      });
-      const json = await res.json();
+      const signal = AbortSignal.timeout(['desktop_shell.install', 'desktop_shell.use'].includes(method) ? 180000 : 60000);
+      let json;
+      try {
+        const res = await fetch('/api', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ api_version: 1, method, params }),
+          signal
+        });
+        json = await res.json();
+      } catch (err) {
+        if (!signal.aborted) throw err;
+        throw new Error('Le serveur ne répond plus. Une opération lancée peut encore se terminer. Vérifie son état avant de réessayer.');
+      }
       document.getElementById('raw-json').textContent = JSON.stringify(json, null, 2);
       if (!json.ok) {
         throw new Error(json.error || `Erreur API sur ${method}`);
@@ -1012,19 +1067,144 @@
       slot.innerHTML = state.flash ? UI.Notice(state.flash.message, state.flash.tone) : '';
     }
 
-    function openConfirm({ title, desc, okLabel = 'Confirmer', onConfirm }) {
-      setFlash(null);
-      state.pendingConfirm = onConfirm;
-      document.getElementById('confirm-title').textContent = title;
-      document.getElementById('confirm-desc').textContent = desc;
-      document.getElementById('confirm-ok').textContent = okLabel;
-      document.getElementById('confirm-strip').hidden = false;
-      document.getElementById('confirm-strip').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+    const openConfirm = (() => {
+      const dialog = document.getElementById('confirm-dialog');
+      const title = document.getElementById('confirm-title');
+      const desc = document.getElementById('confirm-desc');
+      const details = document.getElementById('confirm-details');
+      const message = document.getElementById('confirm-message');
+      const cancel = document.getElementById('confirm-cancel');
+      const close = document.getElementById('confirm-close');
+      const ok = document.getElementById('confirm-ok');
+      let pending = null;
+      let busy = false;
 
-    function closeConfirm() {
-      state.pendingConfirm = null;
-      document.getElementById('confirm-strip').hidden = true;
+      function dismiss() {
+        if (busy) return;
+        pending = null;
+        dialog.close();
+        // Rendering after an action can replace the original trigger.
+        if (document.activeElement === document.body) {
+          const flash = document.getElementById('flash-slot');
+          (flash.textContent ? flash : document.querySelector('[aria-current="page"]'))?.focus();
+        }
+      }
+
+      function showDetails(label, values = []) {
+        details.innerHTML = values.length
+          ? `<dt>${esc(label)}</dt>${values.map(value => `<dd>${esc(value)}</dd>`).join('')}`
+          : '';
+      }
+
+      function showError(err) {
+        pending = null;
+        ok.hidden = true;
+        cancel.textContent = 'Fermer';
+        close.hidden = true;
+        message.innerHTML = UI.Notice(err.message || 'Opération impossible.', 'danger');
+        message.focus();
+      }
+
+      close.onclick = cancel.onclick = dismiss;
+      dialog.oncancel = event => {
+        event.preventDefault();
+        dismiss();
+      };
+      // A drag starting inside the dialog must not dismiss it on release.
+      let outside = false;
+      dialog.onpointerdown = event => { outside = event.target === dialog; };
+      dialog.onclick = event => {
+        if (outside && event.target === dialog) dismiss();
+        outside = false;
+      };
+      ok.onclick = async () => {
+        if (!pending || busy || ok.disabled) return;
+        busy = true;
+        dialog.setAttribute('aria-busy', 'true');
+        cancel.disabled = close.disabled = ok.disabled = true;
+        message.textContent = pending.progress;
+        message.focus();
+        try {
+          await pending.onConfirm();
+        } catch (err) {
+          showError(err);
+        } finally {
+          busy = false;
+          dialog.removeAttribute('aria-busy');
+          cancel.disabled = close.disabled = ok.disabled = false;
+        }
+        if (pending) {
+          dismiss();
+          document.getElementById('flash-slot').scrollIntoView({ block: 'nearest' });
+        }
+      };
+
+      return async options => {
+        if (dialog.open) return;
+        setFlash(null);
+        pending = options;
+        title.textContent = options.title;
+        desc.textContent = options.desc;
+        ok.textContent = options.okLabel;
+        cancel.textContent = 'Annuler';
+        ok.hidden = close.hidden = false;
+        ok.disabled = Boolean(options.prepare);
+        message.textContent = options.prepare ? 'Vérification des changements…' : '';
+        showDetails(options.detailLabel, options.details);
+        dialog.showModal();
+        dialog.querySelector('.confirm-body').scrollTop = 0;
+        if (!options.prepare) return;
+        try {
+          const preview = await options.prepare();
+          if (pending !== options) return; // cancelled while previewing
+          showDetails(preview.label, preview.values);
+          message.textContent = '';
+          if (preview.blocked) {
+            title.textContent = preview.title;
+            desc.textContent = preview.blocked;
+            close.hidden = ok.hidden = true;
+            cancel.textContent = 'Fermer';
+            cancel.focus();
+          } else {
+            ok.disabled = false;
+          }
+        } catch (err) {
+          if (pending === options) showError(err);
+        }
+      };
+    })();
+
+    // Keep the reviewed revision local to this dialog, even if another preview finishes later.
+    function confirmFileChanges({ type, params, preview, onConfirm, ...dialog }) {
+      let planId;
+      openConfirm({
+        ...dialog,
+        prepare: async () => {
+          const plan = await api(`${type}.plan`, params);
+          if (preview && preview.plan_id !== plan.plan_id) {
+            return { title: 'Aperçu périmé', blocked: 'Les fichiers ont changé. Relance l’aperçu avant de confirmer.' };
+          }
+          if (plan.blocked) {
+            return {
+              title: 'Profil bloqué',
+              blocked: 'Corrige ces fichiers avant d’appliquer le profil.',
+              label: 'Problèmes détectés',
+              values: plan.operations.filter(op => op.blocked).map(op => `${op.target_path} : ${op.detail}`)
+            };
+          }
+          if (!plan.operations.length) {
+            return { title: 'Aucun changement', blocked: 'Aucun fichier à modifier.' };
+          }
+          if (!plan.plan_id) throw new Error('Plan incomplet. Mets à jour linux-customizer.');
+          planId = plan.plan_id;
+          return { label: 'Fichiers à modifier', values: plan.operations.map(op => op.target_path) };
+        },
+        onConfirm: async () => {
+          const report = await api(`${type}.apply`, { ...params, approve: true, plan_id: planId });
+          state.previewDiff = null;
+          await onConfirm(report);
+        }
+      });
     }
 
     function updateNav() {
@@ -1144,28 +1324,29 @@
       `;
 
       let previewPanel = '';
-      if (state.previewProfileId && state.previewDiff !== null) {
-        const files = Array.isArray(state.previewDiff.files) ? state.previewDiff.files : [];
-        const changedFiles = files.filter((f) => f.unified_diff && f.unified_diff.trim());
-        const diffText = changedFiles.length
-          ? changedFiles.map((f) => `--- ${f.target_path} (${f.component} · ${f.strategy})\n${f.unified_diff}`).join('\n\n')
-          : (typeof state.previewDiff === 'string' ? state.previewDiff : '');
+      if (state.previewDiff) {
+        const { id, files, blocks_apply } = state.previewDiff;
+        const changedFiles = files.filter(f => f.relation !== 'identical' || f.blocks_apply);
+        const diffText = changedFiles.map(f => {
+          const detail = f.relation === 'target_missing' ? 'Nouveau fichier' : f.validation?.detail;
+          return `--- ${f.target_path} (${f.component} · ${f.strategy})\n${f.unified_diff || detail || f.relation}`;
+        }).join('\n\n');
         previewPanel = `
-          <section class="ui-panel" style="margin-top:20px;">
+          <section class="ui-panel" id="profile-preview" tabindex="-1" style="margin-top:20px; scroll-margin-top:86px;">
             <div class="ui-panel-head">
               <div>
-                <h2 class="ui-panel-title">Aperçu avant activation : <span class="mono">${esc(state.previewProfileId)}</span></h2>
-                <span class="muted" style="font-size:12px;">${changedFiles.length} fichier(s) modifié(s) · aucun fichier n'a encore été touché.</span>
+                <h2 class="ui-panel-title">Aperçu du profil : <span class="mono">${esc(id)}</span></h2>
+                <span class="muted" style="font-size:12px;">${changedFiles.length} fichier(s) concerné(s) · aucun fichier modifié.</span>
               </div>
               <div class="page-actions">
                 ${UI.Button({ label: 'Fermer', variant: 'ghost', size: 'sm', action: 'close-preview' })}
                 ${UI.Button({
-                  label: 'Activer ce système',
+                  label: 'Appliquer le profil',
                   variant: 'primary',
                   size: 'sm',
                   action: 'ask-apply-system',
-                  data: { id: state.previewProfileId, name: state.previewProfileId },
-                  disabled: Boolean(state.previewDiff.blocks_apply)
+                  data: { id, name: id },
+                  disabled: blocks_apply || !changedFiles.length
                 })}
               </div>
             </div>
@@ -1226,8 +1407,8 @@
       const header = UI.PageHeader({
         title: 'Apparence',
         subtitle: state.selectedProfile
-          ? `Système sélectionné : ${state.selectedProfile}`
-          : 'Sélectionne d’abord un système dans l’onglet Systèmes.',
+          ? `Profil sélectionné : ${state.selectedProfile}`
+          : 'Sélectionne d’abord un profil dans l’onglet Systèmes.',
         actions: UI.SubTabs('appearance', [
           { id: 'themes', label: 'Thèmes' },
           { id: 'studio', label: 'Studio' }
@@ -1396,7 +1577,7 @@
 
       const header = UI.PageHeader({
         title: 'Catalogue local',
-        subtitle: 'Configurations prêtes à importer (vérifiées par empreinte SHA-256 avant staging).'
+        subtitle: 'Importe un paquet pour examiner ses fichiers avant de créer un profil.'
       });
 
       const searchBar = `
@@ -1435,25 +1616,26 @@
       const tab = state.subtab.history;
       const header = UI.PageHeader({
         title: 'Historique & Sécurité',
-        subtitle: 'Chaque activation crée une sauvegarde complète que tu peux restaurer en un clic.',
+        subtitle: 'Restaure les fichiers actifs ou les fichiers d’un profil avant un changement de thème.',
         actions: UI.SubTabs('history', [
-          { id: 'snapshots', label: 'Snapshots' },
+          { id: 'snapshots', label: 'Sauvegardes' },
           { id: 'imports', label: 'Imports en attente' }
         ], tab)
       });
 
       if (tab === 'snapshots') {
         const snaps = await api('snapshot.list');
-        const list = Array.isArray(snaps) ? snaps : [];
+        const list = snaps.map(snapshot => ({
+          ...snapshot,
+          date: /^\d+$/.test(snapshot.created_at)
+            ? new Date(Number(snapshot.created_at) * 1000).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
+            : snapshot.created_at
+        }));
         const table = UI.DataTable({
           columns: [
-            { label: 'Transaction', key: 'transaction_id', cls: 'mono' },
-            { label: 'Profil', key: 'profile_id', cls: 'mono' },
-            {
-              label: 'État',
-              render: (r) => UI.Badge(r.status || 'saved', r.status === 'applied' ? 'ok' : 'neutral')
-            },
-            { label: 'Date', key: 'created_at', cls: 'muted mono' },
+            { label: 'Avant modification', render: r => esc(`${r.kind === 'theme' ? 'Thème' : 'Profil'} · ${r.profile_id}`) },
+            { label: 'Fichiers', key: 'files' },
+            { label: 'Date', key: 'date', cls: 'muted' },
             {
               label: 'Action',
               render: (r) => UI.Button({
@@ -1461,25 +1643,28 @@
                 variant: 'default',
                 size: 'sm',
                 action: 'ask-restore',
-                data: { tx: r.transaction_id }
+                data: { tx: r.transaction_id, files: r.files, date: r.date, kind: r.kind, profile: r.profile_id }
               })
             }
           ],
           rows: list,
           emptyTitle: 'Aucune sauvegarde pour l’instant',
-          emptySub: 'Un snapshot est automatiquement créé dès que tu actives un système.'
+          emptySub: 'Une sauvegarde est créée lorsqu’un profil ou un thème modifie des fichiers.'
         });
         return header + `<div style="margin-top:18px;">${table}</div>`;
       }
 
-      const review = await api('import.review');
-      const items = Array.isArray(review) ? review : (review.entries || review.staged || []);
+      const review = await api('import.review').catch(err => {
+        if (err.message === 'aucune importation en revue') return { files: [] };
+        throw err;
+      });
       const table = UI.DataTable({
         columns: [
-          { label: 'Source', key: 'source', cls: 'mono' },
-          { label: 'Statut', render: (r) => UI.Badge(r.status || 'en attente', 'warn') }
+          { label: 'Fichier', key: 'relative_path', cls: 'mono' },
+          { label: 'Statut', key: 'status' },
+          { label: 'Détail', key: 'detail' }
         ],
-        rows: items,
+        rows: review.files,
         emptyTitle: 'Aucun import en attente',
         emptySub: 'Les paquets importés depuis le catalogue apparaissent ici pour relecture.'
       });
@@ -1515,7 +1700,9 @@
     /* =========================================================================
        Render Orchestrator
        ========================================================================= */
+    let viewVersion = 0;
     async function render() {
+      const version = ++viewVersion;
       updateNav();
       const root = document.getElementById('view-root');
       try {
@@ -1525,15 +1712,42 @@
         else if (state.section === 'tools') html = await renderTools();
         else if (state.section === 'catalog') html = await renderCatalog();
         else if (state.section === 'history') html = await renderHistory();
-        root.innerHTML = html;
+        if (version === viewVersion) root.innerHTML = html;
       } catch (err) {
-        root.innerHTML = UI.Notice(err.message || 'Erreur lors du chargement de la vue.', 'danger');
+        if (version === viewVersion) root.innerHTML = UI.Notice(err.message || 'Erreur lors du chargement de la vue.', 'danger');
       }
     }
 
     /* =========================================================================
        Delegated Event Handling
        ========================================================================= */
+    // The detached switcher can return to the previous desktop after a successful launch.
+    // Refresh only the cards, never a form or a dialog the user has started editing.
+    function followDesktop(id) {
+      const grid = document.querySelector('.desktop-section .cards-grid');
+      const initialFlash = state.flash;
+      const current = () => grid?.isConnected && state.flash === initialFlash && !document.querySelector('dialog[open]');
+      let remaining = 7;
+      async function check() {
+        if (!current()) return;
+        const shells = await api('desktop_shell.list').catch(() => null);
+        if (!current()) return;
+        const active = shells?.find(shell => shell.active);
+        if (active && active.id !== id) {
+          grid.innerHTML = shells.map(UI.DesktopShellCard).join('');
+          setFlash(`Le bureau « ${id} » n’est plus actif. Bureau détecté : ${active.name || active.id}.`, 'warn');
+          return;
+        }
+        if (--remaining) {
+          setTimeout(check, 5000);
+        } else if (!active) {
+          if (shells) grid.innerHTML = shells.map(UI.DesktopShellCard).join('');
+          setFlash('Bureau non confirmé. Clique sur Revérifier pour actualiser son état.', 'warn');
+        }
+      }
+      setTimeout(check, 5000);
+    }
+
     function confirmImport(id, url) {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id) || id.includes('..') ||
           !/^https:\/\/(github\.com|gitlab\.com|codeberg\.org)\/[\w.-]+\/[\w./-]+$/.test(url)) {
@@ -1541,11 +1755,13 @@
         return;
       }
       openConfirm({
-        title: `Installer « ${id} » sans changer le bureau ?`,
-        desc: `${url} — Seuls les dépôts de confiance doivent être activés. Aucune installation automatique de paquets.`,
+        title: `Installer « ${id} » ?`,
+        desc: 'La variante sera téléchargée sans être activée. Aucun paquet supplémentaire ne sera installé.',
+        detailLabel: 'Dépôt source',
+        details: [url],
         okLabel: 'Installer la variante',
+        progress: 'Téléchargement et vérification des dépendances…',
         onConfirm: async () => {
-          setFlash('Téléchargement et vérification des dépendances…', 'neutral');
           const shell = await api('desktop_shell.install', { id, url, approve: true });
           state.showImport = false;
           await render();
@@ -1555,38 +1771,58 @@
       });
     }
 
+    document.addEventListener('keydown', e => {
+      if (!e.target.matches('[role="tab"]')) return;
+      const tabs = [...e.target.parentElement.querySelectorAll('[role="tab"]')];
+      const index = tabs.indexOf(e.target);
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      tabs[(next + tabs.length) % tabs.length].click();
+    });
+
     document.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const action = btn.dataset.action;
-      closeConfirm();
 
       try {
         if (action === 'nav') {
           state.section = btn.dataset.section;
+          state.previewDiff = null;
           setFlash(null);
           await render();
+          document.querySelector('[aria-current="page"]')?.focus();
         } else if (action === 'subtab') {
           state.subtab[btn.dataset.group] = btn.dataset.tab;
           setFlash(null);
           await render();
+          document.querySelector('[role="tab"][aria-selected="true"]')?.focus();
         } else if (action === 'refresh') {
           setFlash(null);
           await render();
         } else if (action === 'toggle-create') {
           state.showCreateForm = !state.showCreateForm;
           await render();
+        } else if (action === 'select-profile') {
+          state.selectedProfile = btn.dataset.id;
+          state.previewDiff = null;
+          setFlash(`Profil « ${state.selectedProfile} » sélectionné pour Apparence et Outils. Aucun fichier modifié.`);
+          await render();
+          document.getElementById('flash-slot').focus();
         } else if (action === 'preview-system') {
-          const id = btn.dataset.id;
-          state.selectedProfile = id;
-          state.previewProfileId = id;
-          state.previewDiff = await api('profile.diff', { id });
+          const version = ++viewVersion;
+          const diff = await api('profile.diff', { id: btn.dataset.id });
+          if (version !== viewVersion || document.getElementById('confirm-dialog').open) return;
+          state.previewDiff = diff;
           setFlash(null);
           await render();
+          document.getElementById('profile-preview')?.focus();
         } else if (action === 'close-preview') {
-          state.previewProfileId = null;
+          const id = state.previewDiff.id;
           state.previewDiff = null;
           await render();
+          document.querySelector(`[data-action="preview-system"][data-id="${CSS.escape(id)}"]`)?.focus();
         } else if (action === 'toggle-import') {
           state.showImport = !state.showImport;
           setFlash(null);
@@ -1599,32 +1835,36 @@
           const name = btn.dataset.name || id;
           openConfirm({
             title: `Activer le bureau « ${name} » ?`,
-            desc: `${btn.dataset.git ? `Cette variante exécutera du code de ${btn.dataset.git} avec tes droits. ` : ''}Les raccourcis Hyprland seront mis à jour. En cas d’échec, le bureau précédent sera relancé.`,
+            desc: `La barre, le fond d’écran et les raccourcis vont changer. Si le démarrage échoue, le sélecteur tentera de rétablir ton bureau.${btn.dataset.git ? ' Cette variante exécutera du code avec tes droits.' : ''}`,
+            detailLabel: 'Source de la variante',
+            details: btn.dataset.git ? [btn.dataset.git] : [],
             okLabel: 'Activer le bureau',
+            progress: 'Démarrage du bureau et vérification de l’affichage…',
             onConfirm: async () => {
-              setFlash(`Vérification et démarrage de « ${name} »…`, 'neutral');
               try {
                 await api('desktop_shell.use', { id, approve: true, restart: true });
                 setFlash(`Le bureau « ${name} » est actif.`);
               } finally {
                 await render();
               }
+              followDesktop(id);
             }
           });
         } else if (action === 'ask-apply-system') {
           const id = btn.dataset.id;
           const name = btn.dataset.name || id;
-          state.selectedProfile = id;
-          updateNav();
-          openConfirm({
-            title: `Basculer vers le système « ${name} » ?`,
-            desc: 'Une sauvegarde complète de ta configuration actuelle est prise automatiquement avant toute écriture.',
-            okLabel: 'Confirmer le switch',
-            onConfirm: async () => {
-              await api('profile.apply', { id, approve: true });
-              state.previewProfileId = null;
-              state.previewDiff = null;
-              setFlash(`Système « ${name} » activé avec succès. Une sauvegarde a été créée dans Historique.`, 'ok');
+          confirmFileChanges({
+            type: 'profile', params: { id },
+            preview: state.previewDiff?.id === id ? state.previewDiff : null,
+            title: `Appliquer le profil « ${name} » ?`,
+            desc: 'Les fichiers concernés seront sauvegardés avant modification. Le bureau Quickshell ne changera pas.',
+            okLabel: 'Appliquer le profil',
+            progress: 'Sauvegarde et application des fichiers…',
+            onConfirm: async report => {
+              state.selectedProfile = id;
+              setFlash(report.transaction_id
+                ? `Profil « ${name} » appliqué. Sauvegarde disponible dans Historique.`
+                : 'Aucun fichier à modifier.');
               await render();
             }
           });
@@ -1635,9 +1875,20 @@
           await render();
         } else if (action === 'apply-theme') {
           const theme = btn.dataset.theme;
-          await api('theme.apply', { profile: state.selectedProfile, theme });
-          setFlash(`Thème « ${theme} » associé au système « ${state.selectedProfile} ».`, 'ok');
-          await render();
+          const profile = state.selectedProfile;
+          confirmFileChanges({
+            type: 'theme', params: { profile, theme },
+            title: `Appliquer « ${theme} » au profil « ${profile} » ?`,
+            desc: 'Les fichiers du profil seront sauvegardés avant leur remplacement. Tu pourras les restaurer dans Historique.',
+            okLabel: 'Appliquer le thème',
+            progress: 'Mise à jour du profil…',
+            onConfirm: async report => {
+              setFlash(report.transaction_id
+                ? `Thème appliqué au profil « ${profile} ». Sauvegarde disponible dans Historique.`
+                : 'Aucun fichier à modifier.');
+              await render();
+            }
+          });
         } else if (action === 'inspect-component') {
           const html = await renderComponentDetail(btn.dataset.id);
           document.getElementById('view-root').innerHTML = html;
@@ -1648,16 +1899,31 @@
           await render();
         } else if (action === 'catalog-import') {
           const id = btn.dataset.id;
-          await api('catalog.import', { id });
-          setFlash(`Paquet « ${id} » importé en zone de relecture (Historique → Imports en attente).`, 'ok');
-        } else if (action === 'ask-restore') {
-          const tx = btn.dataset.tx;
           openConfirm({
-            title: `Restaurer la sauvegarde ${tx} ?`,
-            desc: 'Les fichiers actifs seront remis dans l’état exact enregistré dans ce snapshot.',
-            okLabel: 'Restaurer maintenant',
+            title: `Importer « ${id} » ?`,
+            desc: 'Ce paquet remplacera tout import en attente de relecture. Tes fichiers actifs ne seront pas modifiés.',
+            okLabel: 'Importer le paquet',
+            progress: 'Préparation de l’import…',
+            onConfirm: async () => {
+              await api('catalog.import', { id });
+              setFlash(`Paquet « ${id} » disponible dans Historique → Imports en attente.`);
+            }
+          });
+        } else if (action === 'ask-restore') {
+          const { tx, files, date, kind, profile } = btn.dataset;
+          openConfirm({
+            title: `Restaurer ${files} fichier${files === '1' ? '' : 's'} ?`,
+            desc: (kind === 'theme'
+              ? `Le profil « ${profile} » retrouvera ses fichiers d’avant le changement de thème.`
+              : `Les fichiers actifs retrouveront leur état avant l’application du profil « ${profile} ».`)
+              + ' Si un fichier a changé ou si la sauvegarde est endommagée, la restauration sera refusée.',
+            detailLabel: `Sauvegarde du ${date}`,
+            details: [tx],
+            okLabel: 'Restaurer',
+            progress: 'Vérification et restauration des fichiers…',
             onConfirm: async () => {
               await api('snapshot.restore', { transaction_id: tx });
+              state.previewDiff = null;
               setFlash(`Sauvegarde ${tx} restaurée avec succès.`, 'ok');
               await render();
             }
@@ -1668,9 +1934,7 @@
       }
     });
 
-    document.addEventListener('input', closeConfirm);
     document.addEventListener('submit', async (e) => {
-      closeConfirm();
       e.preventDefault();
       // A named input "id" shadows HTMLFormElement.id in Chromium.
       const formId = e.target.getAttribute('id');
@@ -1702,22 +1966,6 @@
       if (e.target.id === 'studio-component-select') {
         state.selectedComponent = e.target.value;
         await render();
-      }
-    });
-
-    document.getElementById('confirm-cancel').addEventListener('click', closeConfirm);
-    document.getElementById('confirm-ok').addEventListener('click', async () => {
-      const fn = state.pendingConfirm;
-      closeConfirm();
-      if (!fn) return;
-      const busy = [document.getElementById('view-root'), document.getElementById('nav-links')];
-      busy.forEach(el => el.inert = true);
-      try {
-        await fn();
-      } catch (err) {
-        setFlash(err.message || 'Opération annulée suite à une erreur.', 'danger');
-      } finally {
-        busy.forEach(el => el.inert = false);
       }
     });
 

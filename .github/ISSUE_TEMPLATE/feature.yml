@@ -1,0 +1,23 @@
+name: "Proposer une amélioration / Feature request"
+description: "Demander une fonctionnalité ou la prise en charge d’une variante."
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Quel usage est difficile aujourd’hui ?
+      description: "English or French. Décris un exemple concret."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Quel comportement souhaites-tu ?
+      description: Comment vérifier que le résultat répond au besoin ?
+    validations:
+      required: true
+  - type: textarea
+    id: variant
+    attributes:
+      label: Pour une nouvelle variante
+      description: Lien vers le dépôt public, dépendances connues et instructions de lancement.

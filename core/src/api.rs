@@ -63,7 +63,14 @@ fn dispatch(engine: &Engine, method: &str, params: &Value) -> Result<Value> {
         "profile.diff" => json_ok(engine.diff_profile(&required_str(params, "id")?)?),
         "profile.plan" => json_ok(engine.plan_profile(&required_str(params, "id")?)?),
         "profile.apply" => {
-            let report = engine.apply_profile(&required_str(params, "id")?, flag(params, "approve"))?;
+            if !flag(params, "approve") {
+                return Err(Error::Message("approbation absente, aucun fichier modifié".into()));
+            }
+            let report = engine.apply_reviewed_profile(
+                &required_str(params, "id")?,
+                &required_str(params, "plan_id")?,
+                true,
+            )?;
             if report.applied {
                 json_ok(report)
             } else {
@@ -102,10 +109,23 @@ fn dispatch(engine: &Engine, method: &str, params: &Value) -> Result<Value> {
             )?)
         }
         "theme.list" => json_ok(engine.list_themes()?),
-        "theme.apply" => json_ok(engine.apply_theme(
-            &required_str(params, "profile")?,
-            &required_str(params, "theme")?,
-        )?),
+        "theme.plan" => {
+            let (plan, _) = engine.plan_theme(
+                &required_str(params, "profile")?,
+                &required_str(params, "theme")?,
+            )?;
+            json_ok(plan)
+        }
+        "theme.apply" => {
+            if !flag(params, "approve") {
+                return Err(Error::Message("approbation absente, aucun fichier modifié".into()));
+            }
+            json_ok(engine.apply_reviewed_theme(
+                &required_str(params, "profile")?,
+                &required_str(params, "theme")?,
+                Some(&required_str(params, "plan_id")?),
+            )?)
+        }
         "preset.list" => json_ok(engine.list_presets()?),
         "preset.apply" => json_ok(engine.apply_preset(
             &required_str(params, "profile")?,
@@ -134,10 +154,8 @@ fn dispatch(engine: &Engine, method: &str, params: &Value) -> Result<Value> {
         "pull.review" => json_ok(engine.pull_review(&required_str(params, "id")?)?),
         "pull.accept" => {
             let report = engine.pull_accept(&required_str(params, "id")?, flag(params, "approve"))?;
-            if !flag(params, "approve") || report.conflicts > 0 {
-                if !report.updated {
-                    return Err(Error::Message(report.active_note));
-                }
+            if !report.updated && (!flag(params, "approve") || report.conflicts > 0) {
+                return Err(Error::Message(report.active_note));
             }
             json_ok(report)
         }

@@ -1,0 +1,37 @@
+name: "Signaler un bug / Bug report"
+description: "Décrire un problème reproductible dans le sélecteur, les profils ou l’installation."
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English and French are welcome. Ce formulaire est public.
+        Masque les informations privées et [signale les problèmes de sécurité en privé](https://github.com/Mrjojono/shells-switcher/security/advisories/new).
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environnement
+      description: Versions du projet, de Linux et, si pertinent, d’Omarchy, Hyprland et Quickshell.
+      placeholder: "omarchy-shells --version, linux-customizer --version, omarchy version…"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes pour reproduire
+      description: Indique les commandes ou boutons, le bureau de départ et le bureau demandé. Ne reproduis pas une panne risquée.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Résultat attendu et résultat observé
+      description: En cas d’écran noir, précise si la barre est revenue automatiquement.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic facultatif
+      description: Extraits anonymisés de omarchy-shells doctor ou hyprctl configerrors. Pas de journal complet.
+      render: text

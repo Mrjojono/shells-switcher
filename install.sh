@@ -73,9 +73,17 @@ else
 fi
 
 step "Registre de variantes"
-run mkdir -p "$DEST_REG"
-run cp -a "$SRC_DIR/registry/common" "$DEST_REG/"
-run cp -a "$SRC_DIR/registry/catalog.conf" "$DEST_REG/"
+run mkdir -p "$DEST_REG/common"
+for src in "$SRC_DIR"/registry/common/*.lua "$SRC_DIR/registry/catalog.conf"; do
+  dest="$DEST_REG/${src#"$SRC_DIR/registry/"}"
+  if [[ -e $dest ]] && ! (( FORCE )); then
+    if ! cmp -s "$src" "$dest"; then
+      warn "$dest conservé — compare avec $src pour intégrer les nouveautés"
+    fi
+    continue
+  fi
+  run cp -a "$src" "$dest"
+done
 
 if [[ -f "$DEST_REG/personal.lua" ]]; then
   info "${D}personal.lua conservé (le tien)${R}"
@@ -91,7 +99,8 @@ for variant in "$SRC_DIR"/registry/*/; do
     warn "variante '$name' déjà présente — conservée (--force pour écraser)"
     continue
   fi
-  run cp -a "$variant" "$DEST_REG/$name"
+  run mkdir -p "$DEST_REG/$name"
+  run cp -a "$variant." "$DEST_REG/$name/"
   ok "variante $name"
 done
 
@@ -129,9 +138,9 @@ cat <<EOF
 Prochaines étapes (dans l'ordre que tu veux) :
 
   1. Voir l'état        ${B}omarchy-shells list${R}
-  2. Diagnostic         ${B}omarchy-shells doctor${R}
-  3. Tester les shims   ${B}omarchy-shells use caelestia --no-restart${R}
-     (écrit les 4 shims + recharge Hyprland, sans toucher au shell vivant)
+  2. Omarchy 4.6        ${B}omarchy-shells integrate${R}
+     (sauvegarde bindings.lua, ajoute les raccourcis et la reprise à la connexion)
+  3. Diagnostic         ${B}omarchy-shells doctor${R}
   4. Basculer pour de vrai
                         ${B}omarchy-shells use caelestia${R}
                         ${B}omarchy-shells use ii${R}
@@ -139,7 +148,7 @@ Prochaines étapes (dans l'ordre que tu veux) :
      puis l'ajouter à la barre via ${B}omarchy bar move joan.shell-switcher --section right${R}
      (ou Réglages → Barre). Disponible uniquement quand le shell Omarchy/ii tourne.
 
-Raccourcis ajoutés par la variante (actifs après le premier 'use') :
+Raccourcis du sélecteur (après intégration) :
   SUPER + ALT + SHIFT + S   sélecteur de shell
   SUPER + ALT + SHIFT + N   variante suivante
 

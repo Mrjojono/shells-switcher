@@ -1,6 +1,7 @@
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
-use std::os::unix::fs::symlink;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,8 +17,31 @@ use crate::storage::{AppliedRecord, Store};
 #[derive(Debug, Clone, Serialize)]
 pub struct ApplyPlan {
     pub profile_id: String,
+    pub plan_id: String,
     pub blocked: bool,
     pub operations: Vec<PlannedOperation>,
+}
+
+impl ApplyPlan {
+    pub(crate) fn verify_id(&self, id: &str) -> Result<()> {
+        if self.plan_id != id {
+            return Err(Error::Message(
+                "Les fichiers ont changé depuis l’aperçu. Aucun fichier modifié. Relance l’aperçu avant de confirmer.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn new(profile_id: &str, operations: Vec<PlannedOperation>) -> Result<Self> {
+        let bytes = serde_json::to_vec(&(profile_id, &operations))
+            .map_err(|err| Error::Message(err.to_string()))?;
+        Ok(Self {
+            profile_id: profile_id.into(),
+            plan_id: sha256_bytes(&bytes),
+            blocked: operations.iter().any(|op| op.blocked),
+            operations,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,7 +50,10 @@ pub struct PlannedOperation {
     pub kind: String,
     pub source_path: String,
     pub target_path: String,
+    pub expected_source_sha256: Option<String>,
     pub expected_target_sha256: Option<String>,
+    pub target_link: Option<PathBuf>,
+    pub link_destination: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merged_content: Option<String>,
     pub reversible: bool,
@@ -42,10 +69,10 @@ pub struct ApplyReport {
     pub plan: ApplyPlan,
 }
 
-pub fn plan_from_diff(profile_id: &str, files: &[FileDiff]) -> ApplyPlan {
+pub fn plan_from_diff(profile_id: &str, files: &[FileDiff]) -> Result<ApplyPlan> {
     let mut operations = Vec::new();
     for file in files {
-        if file.relation == "identical" {
+        if file.relation == "identical" && !file.blocks_apply {
             continue;
         }
         let blocked = file.blocks_apply || file.validation.status == "invalid";
@@ -58,12 +85,25 @@ pub fn plan_from_diff(profile_id: &str, files: &[FileDiff]) -> ApplyPlan {
         } else {
             "replace_file"
         };
+        let target = Path::new(&file.target_path);
+        let target_link = target
+            .is_symlink()
+            .then(|| fs::read_link(target))
+            .transpose()?;
+        let link_destination = if kind == "create_symlink" && !blocked {
+            Some(fs::canonicalize(&file.source_path)?)
+        } else {
+            None
+        };
         operations.push(PlannedOperation {
             component: file.component.clone(),
             kind: kind.into(),
             source_path: file.source_path.clone(),
             target_path: file.target_path.clone(),
-            expected_target_sha256: fingerprint(Path::new(&file.target_path)).unwrap_or(None),
+            expected_source_sha256: file.source_sha256.clone(),
+            expected_target_sha256: file.target_sha256.clone(),
+            target_link,
+            link_destination,
             merged_content: file.merged_content.clone(),
             reversible: !blocked,
             blocked,
@@ -74,12 +114,7 @@ pub fn plan_from_diff(profile_id: &str, files: &[FileDiff]) -> ApplyPlan {
             },
         });
     }
-    let blocked = operations.iter().any(|operation| operation.blocked);
-    ApplyPlan {
-        profile_id: profile_id.to_string(),
-        blocked,
-        operations,
-    }
+    ApplyPlan::new(profile_id, operations)
 }
 
 pub fn execute(paths: &AppPaths, store: &Store, plan: &ApplyPlan) -> Result<ApplyReport> {
@@ -101,7 +136,7 @@ pub fn execute(paths: &AppPaths, store: &Store, plan: &ApplyPlan) -> Result<Appl
     }
     let transaction_id = transaction_id();
     let snap_dir = paths.snapshots_dir().join(&transaction_id);
-    fs::create_dir_all(&snap_dir)?;
+    fs::DirBuilder::new().mode(0o700).create(&snap_dir)?;
     let mut done: Vec<AppliedRecord> = Vec::new();
     for (index, operation) in plan.operations.iter().enumerate() {
         let target = PathBuf::from(&operation.target_path);
@@ -111,7 +146,15 @@ pub fn execute(paths: &AppPaths, store: &Store, plan: &ApplyPlan) -> Result<Appl
             let _ = fs::remove_dir_all(&snap_dir);
             return Err(err);
         }
-        match apply_one(&snap_dir, &transaction_id, &plan.profile_id, index, operation, &source, &target) {
+        match apply_one(
+            &snap_dir,
+            &transaction_id,
+            &plan.profile_id,
+            index,
+            operation,
+            &source,
+            &target,
+        ) {
             Ok(record) => done.push(record),
             Err(err) => {
                 rollback_records(&done)?;
@@ -132,7 +175,7 @@ pub fn execute(paths: &AppPaths, store: &Store, plan: &ApplyPlan) -> Result<Appl
     })
 }
 
-pub fn restore(store: &Store, transaction_id: &str) -> Result<ApplyReport> {
+pub fn restore(paths: &AppPaths, store: &Store, transaction_id: &str) -> Result<ApplyReport> {
     let records = store.applied_records(transaction_id)?;
     if records.is_empty() {
         return Err(Error::Message(format!(
@@ -140,25 +183,25 @@ pub fn restore(store: &Store, transaction_id: &str) -> Result<ApplyReport> {
         )));
     }
     for record in &records {
-        let current = fingerprint(Path::new(&record.target_path))?;
-        if current.as_deref() != Some(record.after_sha256.as_str()) {
-            return Err(Error::Message(format!(
-                "restauration refusée : {} a changé depuis l'application",
-                record.target_path
-            )));
+        check_target(&record.target_path, &paths.home)?;
+        let expected = paths
+            .snapshots_dir()
+            .join(transaction_id)
+            .join(&record.snapshot_id);
+        if expected != Path::new(&record.storage_path)
+            || !expected
+                .canonicalize()?
+                .starts_with(paths.snapshots_dir().canonicalize()?)
+        {
+            return Err(Error::Message("emplacement de sauvegarde invalide".into()));
         }
     }
-    rollback_records(&records)?;
-    store.mark_rolled_back(transaction_id)?;
+    restore_records(&records, || store.mark_rolled_back(transaction_id))?;
     Ok(ApplyReport {
         applied: true,
         reason: format!("transaction {transaction_id} restaurée"),
         transaction_id: Some(transaction_id.to_string()),
-        plan: ApplyPlan {
-            profile_id: records[0].profile_id.clone(),
-            blocked: false,
-            operations: Vec::new(),
-        },
+        plan: ApplyPlan::new(&records[0].profile_id, Vec::new())?,
     })
 }
 
@@ -172,7 +215,16 @@ fn apply_one(
     target: &Path,
 ) -> Result<AppliedRecord> {
     let before = fingerprint(target)?;
-    if before != operation.expected_target_sha256 {
+    let target_link = target
+        .is_symlink()
+        .then(|| fs::read_link(target))
+        .transpose()?;
+    let target_content = if target_link.is_some() {
+        Some(sha256_bytes(&fs::read(target)?))
+    } else {
+        before.clone()
+    };
+    if target_link != operation.target_link || target_content != operation.expected_target_sha256 {
         return Err(Error::Message(format!(
             "fichier modifié entre le plan et l'application : {}",
             target.display()
@@ -182,6 +234,14 @@ fn apply_one(
     let storage = snap_dir.join(&snapshot_id);
     fs::create_dir_all(&storage)?;
     let snapshot_kind = capture(target, &storage)?;
+    if let Some(hash) = &before {
+        if sha256_bytes(&fs::read(storage.join("payload"))?) != *hash {
+            return Err(Error::Message(format!(
+                "sauvegarde non conforme : {}",
+                target.display()
+            )));
+        }
+    }
     let after = fingerprint(target)?;
     if before != after {
         return Err(Error::Message(format!(
@@ -189,48 +249,37 @@ fn apply_one(
             target.display()
         )));
     }
-    let source_bytes = match &operation.merged_content {
-        Some(content) => content.as_bytes().to_vec(),
-        None => fs::read(source)?,
-    };
+    let input = fs::read(source)?;
     let symlink_target = source.canonicalize()?;
+    if operation.expected_source_sha256.as_ref() != Some(&sha256_bytes(&input))
+        || (operation.kind == "create_symlink"
+            && operation.link_destination.as_ref() != Some(&symlink_target))
+    {
+        return Err(Error::Message(format!(
+            "source modifiée depuis l’aperçu : {}. Relance l’aperçu.",
+            source.display()
+        )));
+    }
+    let source_bytes = operation
+        .merged_content
+        .as_deref()
+        .map(str::as_bytes)
+        .unwrap_or(&input);
     match operation.kind.as_str() {
         "create_symlink" => {
             replace_with_symlink(target, &symlink_target)?;
         }
-        "create_file" | "replace_file" | "merge_file" => {
-            write_atomic(target, &source_bytes)?;
+        "create_file" | "replace_file" | "merge_file" | "theme_file" => {
+            write_atomic(target, source_bytes)?;
         }
         other => return Err(Error::Message(format!("opération inconnue : {other}"))),
     }
-    let after_written = fingerprint(target)?;
     let expected = if operation.kind == "create_symlink" {
-        Some(sha256_bytes(symlink_target.to_string_lossy().as_bytes()))
+        sha256_bytes(symlink_target.as_os_str().as_bytes())
     } else {
-        Some(sha256_bytes(&source_bytes))
+        sha256_bytes(source_bytes)
     };
-    if after_written != expected {
-        restore_one(&AppliedRecord {
-            operation_id: String::new(),
-            transaction_id: transaction_id.to_string(),
-            profile_id: profile_id.to_string(),
-            kind: operation.kind.clone(),
-            target_path: target.display().to_string(),
-            source_path: source.display().to_string(),
-            snapshot_id: snapshot_id.clone(),
-            snapshot_kind: snapshot_kind.clone(),
-            storage_path: storage.display().to_string(),
-            before_sha256: before.clone().unwrap_or_default(),
-            after_sha256: String::new(),
-            detail: String::new(),
-            created_at: String::new(),
-        })?;
-        return Err(Error::Message(format!(
-            "vérification échouée, fichier restauré : {}",
-            target.display()
-        )));
-    }
-    Ok(AppliedRecord {
+    let record = AppliedRecord {
         operation_id: snapshot_id.clone(),
         transaction_id: transaction_id.to_string(),
         profile_id: profile_id.to_string(),
@@ -241,10 +290,18 @@ fn apply_one(
         snapshot_kind,
         storage_path: storage.display().to_string(),
         before_sha256: before.unwrap_or_default(),
-        after_sha256: expected.unwrap_or_default(),
+        after_sha256: expected,
         detail: operation.detail.clone(),
         created_at: now_stamp(),
-    })
+    };
+    if !matches!(fingerprint(target), Ok(Some(hash)) if hash == record.after_sha256) {
+        StagedRestore::prepare(&record)?.install()?;
+        return Err(Error::Message(format!(
+            "vérification échouée, fichier restauré : {}",
+            target.display()
+        )));
+    }
+    Ok(record)
 }
 
 fn guard_paths(home: &Path, source: &Path, target: &Path) -> Result<()> {
@@ -291,15 +348,16 @@ fn guard_paths(home: &Path, source: &Path, target: &Path) -> Result<()> {
 fn capture(target: &Path, storage: &Path) -> Result<String> {
     let meta = match fs::symlink_metadata(target) {
         Ok(meta) => meta,
-        Err(_) => {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             fs::write(storage.join("kind"), "absent")?;
             return Ok("absent".into());
         }
+        Err(err) => return Err(err.into()),
     };
     if meta.file_type().is_symlink() {
         let link = fs::read_link(target)?;
         fs::write(storage.join("kind"), "symlink")?;
-        fs::write(storage.join("payload"), link.to_string_lossy().as_bytes())?;
+        fs::write(storage.join("payload"), link.as_os_str().as_bytes())?;
         Ok("symlink".into())
     } else {
         fs::write(storage.join("kind"), "file")?;
@@ -309,72 +367,165 @@ fn capture(target: &Path, storage: &Path) -> Result<String> {
 }
 
 fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = target.parent().ok_or_else(|| Error::Message("cible sans dossier".into()))?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| Error::Message("cible sans dossier".into()))?;
     fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(
-        ".{}.linux-customizer.tmp",
-        target.file_name().and_then(|name| name.to_str()).unwrap_or("file")
-    ));
-    {
-        let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    if let Ok(meta) = fs::symlink_metadata(target) {
+        if meta.is_file() {
+            tmp.as_file().set_permissions(fs::Permissions::from_mode(
+                meta.permissions().mode() & 0o777,
+            ))?;
+        }
     }
-    fs::rename(&tmp, target)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(target).map_err(|err| err.error)?;
     Ok(())
 }
 
 fn replace_with_symlink(target: &Path, source: &Path) -> Result<()> {
-    if fs::symlink_metadata(target).is_ok() {
-        fs::remove_file(target)?;
-    }
-    symlink(source, target)?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| Error::Message("cible sans dossier".into()))?;
+    let dir = tempfile::tempdir_in(parent)?;
+    let link = dir.path().join("link");
+    symlink(source, &link)?;
+    fs::rename(link, target)?;
     Ok(())
 }
 
 fn rollback_records(records: &[AppliedRecord]) -> Result<()> {
-    for record in records.iter().rev() {
-        restore_one(record)?;
-    }
-    Ok(())
+    restore_records(records, || Ok(()))
 }
 
-fn restore_one(record: &AppliedRecord) -> Result<()> {
-    let target = Path::new(&record.target_path);
-    let storage = Path::new(&record.storage_path);
-    if fs::symlink_metadata(target).is_ok() {
-        fs::remove_file(target)?;
-    }
-    match record.snapshot_kind.as_str() {
-        "absent" => Ok(()),
-        "file" => {
-            let bytes = fs::read(storage.join("payload"))?;
-            write_atomic(target, &bytes)?;
-            Ok(())
+// Prepare every replacement on the target filesystem before touching any live
+// file. Keep the current inode until the whole batch, including SQLite, commits.
+struct StagedRestore<'a> {
+    record: &'a AppliedRecord,
+    dir: tempfile::TempDir,
+}
+
+impl<'a> StagedRestore<'a> {
+    fn prepare(record: &'a AppliedRecord) -> Result<Self> {
+        let target = Path::new(&record.target_path);
+        let storage = Path::new(&record.storage_path);
+        let dir = tempfile::tempdir_in(
+            target
+                .parent()
+                .ok_or_else(|| Error::Message("cible sans dossier".into()))?,
+        )?;
+        let replacement = dir.path().join("replacement");
+        let invalid = || {
+            Error::Message(format!(
+                "sauvegarde absente ou corrompue : {}",
+                target.display()
+            ))
+        };
+        if fs::read_to_string(storage.join("kind")).map_err(|_| invalid())? != record.snapshot_kind
+        {
+            return Err(invalid());
         }
-        "symlink" => {
-            let link = fs::read_to_string(storage.join("payload"))?;
-            symlink(link.trim_end(), target)?;
-            Ok(())
+        match record.snapshot_kind.as_str() {
+            "absent" if record.before_sha256.is_empty() => {}
+            "file" | "symlink" => {
+                let payload = storage.join("payload");
+                let meta = fs::symlink_metadata(&payload).map_err(|_| invalid())?;
+                if !meta.is_file() {
+                    return Err(invalid());
+                }
+                let bytes = fs::read(&payload).map_err(|_| invalid())?;
+                if sha256_bytes(&bytes) != record.before_sha256 {
+                    return Err(invalid());
+                }
+                if record.snapshot_kind == "file" {
+                    fs::write(&replacement, &bytes)?;
+                    fs::set_permissions(
+                        &replacement,
+                        fs::Permissions::from_mode(meta.permissions().mode() & 0o777),
+                    )?;
+                } else {
+                    symlink(std::ffi::OsStr::from_bytes(&bytes), &replacement)?;
+                }
+            }
+            _ => return Err(invalid()),
         }
-        other => Err(Error::Message(format!("snapshot illisible : {other}"))),
+        fs::hard_link(target, dir.path().join("original"))?;
+        Ok(Self { record, dir })
     }
+
+    fn install(&self) -> Result<()> {
+        let target = &self.record.target_path;
+        if self.record.snapshot_kind == "absent" {
+            fs::remove_file(target)?;
+        } else {
+            fs::rename(self.dir.path().join("replacement"), target)?;
+        }
+        Ok(())
+    }
+}
+
+fn restore_records(records: &[AppliedRecord], commit: impl FnOnce() -> Result<()>) -> Result<()> {
+    let check = |r: &AppliedRecord| -> Result<()> {
+        let target = Path::new(&r.target_path);
+        if fingerprint(target)?.as_deref() != Some(&r.after_sha256)
+            || target.is_symlink() != (r.kind == "create_symlink")
+        {
+            return Err(Error::Message(format!(
+                "restauration refusée : {} a changé depuis l'application",
+                r.target_path
+            )));
+        }
+        Ok(())
+    };
+    let mut staged = Vec::new();
+    for record in records.iter().rev() {
+        check(record)?;
+        staged.push(StagedRestore::prepare(record)?);
+    }
+    let mut installed = 0;
+    let result = staged
+        .iter()
+        .try_for_each(|item| -> Result<()> {
+            check(item.record)?;
+            item.install()?;
+            installed += 1;
+            Ok(())
+        })
+        .and_then(|()| commit());
+    if let Err(err) = result {
+        let mut failed = Vec::new();
+        for item in staged.into_iter().take(installed).rev() {
+            if fs::rename(item.dir.path().join("original"), &item.record.target_path).is_err() {
+                failed.push(item.dir.keep());
+            }
+        }
+        if !failed.is_empty() {
+            return Err(Error::Message(format!(
+                "{err} ; copies à récupérer : {failed:?}"
+            )));
+        }
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn fingerprint(path: &Path) -> Result<Option<String>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(_) => return Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
     };
     if meta.file_type().is_symlink() {
         let link = fs::read_link(path)?;
-        return Ok(Some(sha256_bytes(link.to_string_lossy().as_bytes())));
+        return Ok(Some(sha256_bytes(link.as_os_str().as_bytes())));
     }
     let bytes = fs::read(path)?;
     Ok(Some(sha256_bytes(&bytes)))
 }
 
-fn sha256_bytes(bytes: &[u8]) -> String {
+pub(crate) fn sha256_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher

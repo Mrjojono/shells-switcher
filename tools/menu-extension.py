@@ -128,7 +128,6 @@ def main() -> int:
         if action == "uninstall":
             print(f"{path} absent — rien à faire")
             return 0
-        path.parent.mkdir(parents=True, exist_ok=True)
         original = "{\n}\n"
         print(f"{path} absent — création")
     else:
@@ -170,6 +169,8 @@ def main() -> int:
     if path.exists():
         saved = backup(path)
         print(f"sauvegarde → {saved}")
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(updated, encoding="utf-8")
     print(f"{action}: {path} ({len(keys)} clés, JSONC valide)")
     return 0

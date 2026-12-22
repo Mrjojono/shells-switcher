@@ -84,6 +84,7 @@ pub struct ContextChoice {
 #[derive(Debug, Serialize)]
 pub struct ProfileDiff {
     pub id: String,
+    pub plan_id: String,
     pub files: Vec<FileDiff>,
     pub blocks_apply: bool,
     pub writes_active_files: bool,
@@ -154,8 +155,13 @@ impl Engine {
     }
 
     pub fn plan_profile(&self, id: &str) -> Result<ApplyPlan> {
-        let diff = self.diff_profile(id)?;
-        Ok(transaction::plan_from_diff(id, &diff.files))
+        transaction::plan_from_diff(id, &self.compare_profile(id)?)
+    }
+
+    pub fn apply_reviewed_profile(&self, id: &str, plan_id: &str, approve: bool) -> Result<ApplyReport> {
+        let plan = self.plan_profile(id)?;
+        plan.verify_id(plan_id)?;
+        self.apply_plan(&plan, approve)
     }
 
     pub fn apply_profile(&self, id: &str, approve: bool) -> Result<ApplyReport> {
@@ -189,10 +195,22 @@ impl Engine {
     }
 
     pub fn restore_snapshot(&self, transaction_id: &str) -> Result<ApplyReport> {
-        transaction::restore(&self.store, transaction_id)
+        transaction::restore(&self.paths, &self.store, transaction_id)
     }
 
     pub fn diff_profile(&self, id: &str) -> Result<ProfileDiff> {
+        let files = self.compare_profile(id)?;
+        let plan = transaction::plan_from_diff(id, &files)?;
+        Ok(ProfileDiff {
+            id: id.to_string(),
+            plan_id: plan.plan_id,
+            files,
+            blocks_apply: plan.blocked,
+            writes_active_files: false,
+        })
+    }
+
+    fn compare_profile(&self, id: &str) -> Result<Vec<FileDiff>> {
         let resolved = self.resolve_profile(id)?;
         let mut files = Vec::new();
         for component in &resolved.desired {
@@ -218,13 +236,7 @@ impl Engine {
                 &target_path,
             )?);
         }
-        let blocks_apply = files.iter().any(|file| file.blocks_apply);
-        Ok(ProfileDiff {
-            id: id.to_string(),
-            files,
-            blocks_apply,
-            writes_active_files: false,
-        })
+        Ok(files)
     }
 
     pub fn create_profile(&self, id: &str, name: &str, parent: Option<&str>) -> Result<PathBuf> {
@@ -486,21 +498,31 @@ impl Engine {
     }
 
     pub fn apply_theme(&self, profile_id: &str, theme_id: &str) -> Result<ThemeApplyReport> {
-        let profile = self.load_profile(profile_id)?;
-        let mut ancestors = Vec::new();
-        let mut cursor = profile.parent.clone();
-        let mut guard = 0;
-        while let Some(parent_id) = cursor {
-            let parent = self.load_profile(&parent_id)?;
-            cursor = parent.parent.clone();
-            ancestors.push(parent);
-            guard += 1;
-            if guard > 32 {
-                return Err(Error::Cycle(profile_id.to_string()));
-            }
+        self.apply_reviewed_theme(profile_id, theme_id, None)
+    }
+
+    pub(crate) fn plan_theme(&self, profile_id: &str, theme_id: &str) -> Result<(ApplyPlan, Vec<String>)> {
+        let chain = resolver::profile_chain(profile_id, |id| self.load_profile(id))?;
+        let (profile, ancestors) = chain.split_last().expect("profile chain includes the requested profile");
+        studio::plan_theme(&self.paths, profile, theme_id, ancestors)
+    }
+
+    pub(crate) fn apply_reviewed_theme(
+        &self, profile_id: &str, theme_id: &str, expected: Option<&str>,
+    ) -> Result<ThemeApplyReport> {
+        let (plan, unsupported) = self.plan_theme(profile_id, theme_id)?;
+        if let Some(plan_id) = expected {
+            plan.verify_id(plan_id)?;
         }
-        ancestors.reverse();
-        studio::apply_theme(&self.paths, &profile, theme_id, &ancestors)
+        let report = transaction::execute(&self.paths, &self.store, &plan)?;
+        Ok(ThemeApplyReport {
+            profile_id: profile_id.into(),
+            theme_id: theme_id.into(),
+            transaction_id: report.transaction_id,
+            written: plan.operations.into_iter().map(|op| op.target_path).collect(),
+            unsupported,
+            writes_active_files: false,
+        })
     }
 
     pub fn apply_preset(&self, profile_id: &str, preset_id: &str) -> Result<String> {

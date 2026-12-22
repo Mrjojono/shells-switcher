@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Questions et entraide / Support"
+    url: https://github.com/Mrjojono/shells-switcher/discussions
+    about: "Demander de l’aide, présenter une configuration ou discuter d’une idée."
+  - name: "Signalement privé / Security report"
+    url: https://github.com/Mrjojono/shells-switcher/security/advisories/new
+    about: "Ne publie pas de problème de sécurité dans les tickets."

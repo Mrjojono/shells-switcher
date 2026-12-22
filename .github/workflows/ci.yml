@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust et archive Linux x86-64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: revision
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Installer Rust stable et Clippy
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - name: Vérifier et tester le moteur
+        run: |
+          cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path core/Cargo.toml
+      - name: Construire et tester l’archive
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            bash packaging/release.sh "$GITHUB_REF_NAME"
+          else
+            bash packaging/release.sh
+          fi
+          bash tools/test-release.sh dist/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop:
+    name: Sélecteur et interface Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Vérifier les scripts et simuler les bascules
+        run: |
+          if ! command -v lua >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lua5.4
+          fi
+          for file in bin/omarchy-shells *.sh packaging/*.sh packaging/arch/PKGBUILD tools/*.sh registry/*/*.sh; do
+            bash -n "$file"
+          done
+          sh -n surfaces/omarchy/linux-customizer-omarchy
+          sh -n packaging/install-user.sh
+          bash tools/test-switch.sh
+      - name: Tester les dialogues sur trois formats
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dialogs"
+          python="$RUNNER_TEMP/dialogs/bin/python"
+          "$python" -m pip install playwright==1.66.1
+          "$python" -m playwright install --with-deps chromium
+          "$python" tools/test-dialogs.py
+
+  publish:
+    name: Publier sur GitHub Releases
+    needs: [rust, desktop]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-x86_64
+      - name: Publier uniquement l’archive testée
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_COMMIT: ${{ needs.rust.outputs.commit }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          archive="shells-switcher-$tag-linux-x86_64.tar.gz"
+          sha256sum --check "$archive.sha256"
+          remote_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [[ "$remote_commit" == "$TESTED_COMMIT" ]] || { echo "Le tag a changé depuis les tests."; exit 1; }
+          flags=()
+          if [[ "$tag" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Shells Switcher $tag" --generate-notes "${flags[@]}" \
+            "$archive" "$archive.sha256"

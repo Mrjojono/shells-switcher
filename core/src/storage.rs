@@ -193,11 +193,12 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT transaction_id, MIN(created_at), COUNT(*)
+                "SELECT transaction_id, MIN(created_at), COUNT(*), profile_id,
+                        CASE WHEN kind = 'theme_file' THEN 'theme' ELSE 'profile' END
                  FROM operation
                  WHERE status = 'applied'
                  GROUP BY transaction_id
-                 ORDER BY MIN(created_at) DESC",
+                 ORDER BY MIN(created_at) DESC, transaction_id DESC",
             )
             .map_err(db)?;
         let rows = stmt
@@ -206,6 +207,8 @@ impl Store {
                     transaction_id: row.get(0)?,
                     created_at: row.get(1)?,
                     files: row.get(2)?,
+                    profile_id: row.get(3)?,
+                    kind: row.get(4)?,
                 })
             })
             .map_err(db)?;
@@ -219,9 +222,10 @@ impl Store {
                 "SELECT o.id, o.transaction_id, o.profile_id, o.kind, o.target_path, o.source_path,
                         s.id, s.kind, s.storage_path, o.before_sha256, o.after_sha256, o.detail, o.created_at
                  FROM operation o
-                 JOIN snapshot s ON s.id = o.snapshot_id
+                 LEFT JOIN snapshot s ON s.id = o.snapshot_id AND s.transaction_id = o.transaction_id
+                    AND s.target_path = o.target_path AND s.content_sha256 = o.before_sha256
                  WHERE o.transaction_id = ?1 AND o.status = 'applied'
-                 ORDER BY o.id DESC",
+                 ORDER BY o.rowid ASC",
             )
             .map_err(db)?;
         let rows = stmt
@@ -345,6 +349,8 @@ pub struct TransactionSummary {
     pub transaction_id: String,
     pub created_at: String,
     pub files: i64,
+    pub profile_id: String,
+    pub kind: String,
 }
 
 fn init(conn: &Connection) -> Result<()> {
