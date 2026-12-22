@@ -15,8 +15,9 @@ l’archive Linux x86-64 d’une [release](https://github.com/Mrjojono/shells-sw
 il installe le binaire précompilé. Les deux commandes sont placées dans
 `~/.local/bin/`. Vérifie la version avec `linux-customizer --version`.
 
-Pour ajouter les bureaux Quickshell sur Omarchy, lance également `./install.sh`
-depuis la racine, puis `linux-customizer ui`. Voir le [démarrage rapide](../README.md).
+Pour ajouter les bureaux Quickshell sur Omarchy 4.6, lance également `./install.sh`
+depuis la racine, puis `omarchy-shells integrate` et `omarchy-shells doctor` dans
+ta session Hyprland avant `linux-customizer ui`. Voir le [démarrage rapide](../README.md#démarrage-rapide).
 
 Sur Arch Linux / Omarchy, un paquet local peut aussi être construit via `packaging/arch/PKGBUILD` :
 

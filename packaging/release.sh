@@ -26,7 +26,9 @@ install -m755 install.sh uninstall.sh "$root/"
 for file in packaging/install-user.sh tools/menu-extension.py surfaces/omarchy/linux-customizer-omarchy; do
   install -Dm755 "$file" "$root/$file"
 done
-for file in README.md docs/{usage,releases}.md plugin/joan.shell-switcher/{manifest.json,Panel.qml} \
+for file in README.md LICENSE CONTRIBUTING.md CODE_OF_CONDUCT.md SECURITY.md \
+    docs/{usage,releases,desktop}.md docs/screenshots/{systems,switch,history}.png \
+    plugin/joan.shell-switcher/{manifest.json,Panel.qml} \
     registry/{catalog.conf,personal.lua} registry/common/*.lua registry/{caelestia,ii}/*.{conf,lua,sh}; do
   install -Dm644 "$file" "$root/$file"
 done

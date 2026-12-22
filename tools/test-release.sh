@@ -19,10 +19,17 @@ ln -s /bin/false "$HOME/.local/bin/quickshell"
 tar -xzf "$archive" -C "$tmp"
 cd "$tmp/$name"
 
+for file in LICENSE README.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \
+    docs/{desktop,usage,releases}.md docs/screenshots/{systems,switch,history}.png; do
+  [[ -s $file ]] || { echo "Absent de l’archive : $file" >&2; exit 1; }
+done
+
 ./install.sh --dry-run
 [[ ! -e "$XDG_CONFIG_HOME/omarchy" && ! -e "$HOME/.local/bin/omarchy-shells" ]]
 ./install.sh
+echo previous > "$HOME/.local/bin/linux-customizer"
 sh packaging/install-user.sh
+grep -qx previous "$HOME"/.local/bin/linux-customizer.bak.*
 [[ $(linux-customizer --version) == "linux-customizer $version" ]]
 [[ $(omarchy-shells --version) == "$version" ]]
 linux-customizer-omarchy status | jq -e '.ok and .api_version == 1'
@@ -32,7 +39,7 @@ root="$XDG_CONFIG_HOME/omarchy/shells"
 menu="$XDG_CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc"
 plugin="$XDG_CONFIG_HOME/omarchy/plugins/joan.shell-switcher"
 jq -e . "$plugin/manifest.json" >/dev/null
-[[ -s "$plugin/Panel.qml" ]]
+[[ -s "$plugin/Panel.qml" && -s "$root/common/omarchy.lua" ]]
 for path in common/keybinds.lua catalog.conf personal.lua ii/manifest.conf; do
   echo custom > "$root/$path"
 done
