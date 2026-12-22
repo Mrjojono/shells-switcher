@@ -2,77 +2,545 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <title>Personnalisation Linux</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>linux-customizer</title>
   <style>
     :root {
-      color-scheme: light dark;
-      --border: color-mix(in srgb, currentColor 18%, transparent);
-      --surface: color-mix(in srgb, currentColor 6%, transparent);
-      --accent: #3b82f6;
+      color-scheme: dark light;
+      --bg: #0f1115;
+      --bg-subtle: #14171d;
+      --surface: #191d25;
+      --surface-hover: #202530;
+      --border: #262b36;
+      --fg: #e7e9ee;
+      --fg-muted: #8b93a5;
+      --accent: #6ea8fe;
+      --accent-fg: #0b1019;
+      --accent-soft: rgba(110, 168, 254, 0.12);
+      --ok: #4ade80;
+      --ok-soft: rgba(74, 222, 128, 0.12);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.12);
+      --err: #f87171;
+      --err-soft: rgba(248, 113, 113, 0.12);
+      --radius: 6px;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", monospace;
     }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #fafaf9;
+        --bg-subtle: #f3f3f1;
+        --surface: #ffffff;
+        --surface-hover: #f0f0ed;
+        --border: #e4e4e0;
+        --fg: #18181b;
+        --fg-muted: #52525b;
+        --accent: #2563eb;
+        --accent-fg: #ffffff;
+        --accent-soft: rgba(37, 99, 235, 0.09);
+        --ok: #15803d;
+        --ok-soft: rgba(21, 128, 61, 0.1);
+        --warn: #b45309;
+        --warn-soft: rgba(180, 83, 9, 0.1);
+        --err: #b91c1c;
+        --err-soft: rgba(185, 28, 28, 0.1);
+      }
+    }
+
     * { box-sizing: border-box; }
-    body { font: 15px/1.5 system-ui, -apple-system, sans-serif; margin: 0; max-width: 1080px; margin-inline: auto; }
-    header { padding: 1.1rem 1.25rem; border-bottom: 1px solid var(--border); }
-    header h1 { font-size: 1.15rem; margin: 0 0 0.25rem; }
-    header p { margin: 0; opacity: 0.8; font-size: 0.92rem; }
-    nav { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border); }
-    button, input, select { font: inherit; padding: 0.35rem 0.65rem; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
-    button { cursor: pointer; }
-    button[aria-current="page"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
-    main { padding: 1rem 1.25rem 2rem; }
-    .controls { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.9rem; }
-    .controls label { display: flex; gap: 0.4rem; align-items: center; font-size: 0.92rem; }
-    .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.9rem 0; }
-    .danger { border-color: #d97706; }
-    pre { white-space: pre-wrap; word-break: break-word; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.9rem; margin: 0; font-size: 0.88rem; }
+    ::selection { background: var(--accent-soft); color: var(--fg); }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px/1.5 var(--font-sans);
+      caret-color: var(--accent);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 224px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    aside {
+      background: var(--bg-subtle);
+      border-right: 1px solid var(--border);
+      padding: 1.25rem 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    .brand {
+      padding: 0 0.5rem;
+    }
+    .brand-name {
+      font-size: 0.95rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--fg);
+    }
+    .brand-sub {
+      font-size: 0.78rem;
+      color: var(--fg-muted);
+      margin-top: 0.15rem;
+    }
+
+    nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    nav button {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      width: 100%;
+      text-align: left;
+      padding: 0.48rem 0.6rem;
+      border: 1px solid transparent;
+      border-radius: var(--radius);
+      background: transparent;
+      color: var(--fg-muted);
+      font: inherit;
+      cursor: pointer;
+      transition: background 150ms ease, color 150ms ease;
+    }
+
+    nav button:hover {
+      background: var(--surface-hover);
+      color: var(--fg);
+    }
+
+    nav button[aria-current="page"] {
+      background: var(--accent-soft);
+      color: var(--fg);
+      font-weight: 500;
+    }
+
+    nav button svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      opacity: 0.85;
+    }
+
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 0.65rem 0.5rem 0;
+      border-top: 1px solid var(--border);
+      font-size: 0.76rem;
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--fg-muted);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); }
+
+    main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.85rem 1.75rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.65rem;
+    }
+
+    .field {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.82rem;
+      color: var(--fg-muted);
+    }
+
+    input, select {
+      font: inherit;
+      font-size: 0.84rem;
+      padding: 0.34rem 0.55rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--fg);
+      transition: border-color 150ms ease;
+    }
+    input:hover, select:hover { border-color: var(--fg-muted); }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .btn {
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 500;
+      padding: 0.38rem 0.78rem;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      cursor: pointer;
+      transition: background 150ms ease, border-color 150ms ease;
+    }
+    .btn:hover { background: var(--surface-hover); }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+    .btn.primary:hover { filter: brightness(1.06); }
+    .btn.subtle {
+      background: transparent;
+      border-color: transparent;
+      color: var(--fg-muted);
+    }
+    .btn.subtle:hover { color: var(--fg); background: var(--surface-hover); }
+
+    .confirm-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.7rem 1.75rem;
+      background: var(--warn-soft);
+      border-bottom: 1px solid var(--border);
+      font-size: 0.86rem;
+    }
+    .confirm-bar.open { display: flex; }
+
+    .workspace {
+      padding: 1.75rem;
+      max-width: 960px;
+      width: 100%;
+    }
+
+    .view-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    .view-head h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+    .view-meta {
+      font-size: 0.82rem;
+      color: var(--fg-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kv-list {
+      border-top: 1px solid var(--border);
+    }
+    .kv-row {
+      display: grid;
+      grid-template-columns: 200px minmax(0, 1fr);
+      gap: 1rem;
+      padding: 0.7rem 0;
+      border-bottom: 1px solid var(--border);
+      align-items: baseline;
+    }
+    .kv-key { color: var(--fg-muted); font-size: 0.85rem; }
+    .kv-val { font-variant-numeric: tabular-nums; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+      font-variant-numeric: tabular-nums;
+    }
+    th {
+      text-align: left;
+      font-weight: 500;
+      color: var(--fg-muted);
+      padding: 0.55rem 0.65rem 0.55rem 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.8rem;
+    }
+    td {
+      padding: 0.65rem 0.65rem 0.65rem 0;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:hover td { background: var(--surface-hover); }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.14rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 500;
+      background: var(--surface);
+      color: var(--fg-muted);
+      border: 1px solid var(--border);
+    }
+    .badge.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+    .badge.err { background: var(--err-soft); color: var(--err); border-color: transparent; }
+
+    .empty {
+      padding: 1.5rem 0;
+      color: var(--fg-muted);
+      max-width: 60ch;
+    }
+    .empty code {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      color: var(--fg);
+      background: var(--surface);
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+    }
+
+    .notice {
+      padding: 0.75rem 0.95rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      margin-bottom: 1rem;
+      font-size: 0.86rem;
+    }
+    .notice.err { border-color: var(--err); color: var(--err); background: var(--err-soft); }
+    .notice.ok { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+
+    .diff {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.55;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.75rem 0.9rem;
+      overflow-x: auto;
+      margin-top: 0.75rem;
+    }
+    .diff-line { display: block; white-space: pre; }
+    .diff-line.add { color: var(--ok); }
+    .diff-line.del { color: var(--err); }
+    .diff-line.hunk { color: var(--accent); }
+
+    details.raw {
+      margin-top: 1.75rem;
+      border-top: 1px solid var(--border);
+      padding-top: 0.85rem;
+    }
+    details.raw summary {
+      cursor: pointer;
+      font-size: 0.8rem;
+      color: var(--fg-muted);
+      user-select: none;
+    }
+    details.raw pre {
+      margin-top: 0.65rem;
+      padding: 0.85rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      overflow-x: auto;
+      white-space: pre-wrap;
+    }
+
+    @media (max-width: 820px) {
+      .app { grid-template-columns: 1fr; }
+      aside {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        padding: 0.85rem 1rem;
+        gap: 0.75rem;
+      }
+      nav { flex-direction: row; flex-wrap: wrap; }
+      nav button { width: auto; }
+      .sidebar-foot { display: none; }
+      .topbar, .workspace { padding-inline: 1rem; }
+      .kv-row { grid-template-columns: 1fr; gap: 0.2rem; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <h1>Personnalisation Linux</h1>
-    <p>Client local de l'API JSON v1 (décision 23). Aucun fichier actif n'est écrit sans confirmation explicite, par le même moteur que <code>profile apply --approve</code>.</p>
-  </header>
-  <nav aria-label="Sections">
-    <button data-view="status" type="button" aria-current="page">Tableau de bord</button>
-    <button data-view="components" type="button">Composants</button>
-    <button data-view="profiles" type="button">Profils</button>
-    <button data-view="studio" type="button">Studio</button>
-    <button data-view="themes" type="button">Thèmes</button>
-    <button data-view="contexts" type="button">Contextes</button>
-    <button data-view="keys" type="button">Raccourcis</button>
-    <button data-view="dependencies" type="button">Dépendances</button>
-    <button data-view="catalog" type="button">Catalogue</button>
-    <button data-view="import" type="button">Import</button>
-    <button data-view="snapshots" type="button">Snapshots</button>
-  </nav>
-  <main>
-    <div class="controls">
-      <label>Profil <input id="profile" value="dev" size="16"></label>
-      <label>Composant
-        <select id="component">
-          <option value="prompt.starship">prompt.starship</option>
-          <option value="terminal.kitty">terminal.kitty</option>
-          <option value="wm.hyprland">wm.hyprland</option>
-          <option value="bar.waybar">bar.waybar</option>
-          <option value="shell.zsh">shell.zsh</option>
-          <option value="shell.bash">shell.bash</option>
-          <option value="shell.fish">shell.fish</option>
-        </select>
-      </label>
-      <label>Filtre catalogue <input id="query" placeholder="ex. starship, omarchy" size="20"></label>
-    </div>
-    <div class="actions">
-      <button id="inspect-component" type="button">Inspecter le composant</button>
-      <button id="diff" type="button">Prévisualiser le diff</button>
-      <button id="apply" class="danger" type="button">Appliquer après confirmation</button>
-    </div>
-    <pre id="out">Chargement…</pre>
-  </main>
+  <div class="app">
+    <aside>
+      <div class="brand">
+        <div class="brand-name">linux-customizer</div>
+        <div class="brand-sub">API locale v1 · lecture seule</div>
+      </div>
+      <nav aria-label="Navigation principale">
+        <button data-view="status" type="button" aria-current="page">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          Tableau de bord
+        </button>
+        <button data-view="components" type="button">
+          <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          Composants
+        </button>
+        <button data-view="profiles" type="button">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+          Profils
+        </button>
+        <button data-view="studio" type="button">
+          <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          Studio
+        </button>
+        <button data-view="themes" type="button">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18"/></svg>
+          Thèmes
+        </button>
+        <button data-view="contexts" type="button">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/></svg>
+          Contextes
+        </button>
+        <button data-view="keys" type="button">
+          <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+          Raccourcis
+        </button>
+        <button data-view="dependencies" type="button">
+          <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          Dépendances
+        </button>
+        <button data-view="catalog" type="button">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          Catalogue
+        </button>
+        <button data-view="import" type="button">
+          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Import
+        </button>
+        <button data-view="snapshots" type="button">
+          <svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+          Snapshots
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <span class="dot ok"></span>
+        <span>Écriture active bloquée sans approbation</span>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div class="controls">
+          <label class="field">Profil
+            <input id="profile" value="dev" size="14" autocomplete="off">
+          </label>
+          <label class="field">Composant
+            <select id="component">
+              <option value="prompt.starship">prompt.starship</option>
+              <option value="terminal.kitty">terminal.kitty</option>
+              <option value="wm.hyprland">wm.hyprland</option>
+              <option value="bar.waybar">bar.waybar</option>
+              <option value="shell.zsh">shell.zsh</option>
+              <option value="shell.bash">shell.bash</option>
+              <option value="shell.fish">shell.fish</option>
+            </select>
+          </label>
+          <label class="field">Catalogue
+            <input id="query" placeholder="Filtrer…" size="16" autocomplete="off">
+          </label>
+        </div>
+        <div class="actions">
+          <button id="diff" class="btn" type="button">Prévisualiser</button>
+          <button id="apply-trigger" class="btn primary" type="button">Appliquer</button>
+        </div>
+      </header>
+
+      <div id="confirm-bar" class="confirm-bar" role="region" aria-live="polite">
+        <span id="confirm-text">Écrire les fichiers actifs du profil ?</span>
+        <div class="actions">
+          <button id="confirm-cancel" class="btn subtle" type="button">Annuler</button>
+          <button id="confirm-yes" class="btn primary" type="button">Confirmer l'application</button>
+        </div>
+      </div>
+
+      <section class="workspace">
+        <div class="view-head">
+          <h1 id="title">Tableau de bord</h1>
+          <span id="meta" class="view-meta"></span>
+        </div>
+        <div id="content"></div>
+        <details class="raw">
+          <summary>Réponse JSON brute (API v1)</summary>
+          <pre id="out">{}</pre>
+        </details>
+      </section>
+    </main>
+  </div>
+
   <script>
     const out = document.querySelector("#out");
+    const content = document.querySelector("#content");
+    const titleEl = document.querySelector("#title");
+    const metaEl = document.querySelector("#meta");
+    const confirmBar = document.querySelector("#confirm-bar");
+    const confirmText = document.querySelector("#confirm-text");
+
     const profileId = () => document.querySelector("#profile").value.trim();
     const componentId = () => document.querySelector("#component").value;
     const catalogQuery = () => document.querySelector("#query").value.trim();
+
+    function esc(text) {
+      return String(text ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
 
     async function call(method, params) {
       const response = await fetch("/api", {
@@ -80,11 +548,14 @@
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ api_version: 1, method, params })
       });
-      return response.json();
+      const payload = await response.json();
+      out.textContent = JSON.stringify(payload, null, 2);
+      return payload;
     }
 
-    function show(value) {
-      out.textContent = JSON.stringify(value, null, 2);
+    function setHeader(title, meta = "") {
+      titleEl.textContent = title;
+      metaEl.textContent = meta;
     }
 
     function setActive(viewName) {
@@ -97,47 +568,310 @@
       }
     }
 
+    function renderError(message) {
+      content.innerHTML = `<div class="notice err">${esc(message)}</div>`;
+    }
+
+    function renderDiff(text) {
+      if (!text) return `<div class="empty">Aucun écart détecté.</div>`;
+      const lines = text.split("\n").map((line) => {
+        let cls = "diff-line";
+        if (line.startsWith("+") && !line.startsWith("+++")) cls += " add";
+        else if (line.startsWith("-") && !line.startsWith("---")) cls += " del";
+        else if (line.startsWith("@@")) cls += " hunk";
+        return `<span class="${cls}">${esc(line)}</span>`;
+      }).join("");
+      return `<div class="diff">${lines}</div>`;
+    }
+
     const views = {
-      status: async () => show(await call("status", {})),
-      components: async () => show(await call("component.list", {})),
-      profiles: async () => {
-        const list = await call("profile.list", {});
-        const plan = await call("profile.plan", { id: profileId() });
-        show({ profils: list, plan });
+      status: async () => {
+        setHeader("Tableau de bord");
+        const res = await call("status", {});
+        if (!res.ok) return renderError(res.error);
+        const s = res.result;
+        metaEl.textContent = `${s.os_id} ${s.os_version} · ${s.arch}`;
+        content.innerHTML = `
+          <div class="kv-list">
+            <div class="kv-row"><div class="kv-key">Système</div><div class="kv-val">${esc(s.os_id)} ${esc(s.os_version)} (${esc(s.arch)})</div></div>
+            <div class="kv-row"><div class="kv-key">Gestionnaires détectés</div><div class="kv-val mono">${esc((s.package_managers || []).join(", ") || "aucun")}</div></div>
+            <div class="kv-row"><div class="kv-key">Composants suivis</div><div class="kv-val">${esc(s.components)}</div></div>
+            <div class="kv-row"><div class="kv-key">Profils locaux</div><div class="kv-val">${esc(s.profiles)}</div></div>
+            <div class="kv-row"><div class="kv-key">Écriture active</div><div class="kv-val"><span class="badge ok"><span class="dot ok"></span>Aucune écriture</span></div></div>
+          </div>`;
       },
-      studio: async () => show(await call("studio.open", { profile: profileId(), component: componentId() })),
-      themes: async () => show(await call("theme.list", {})),
-      contexts: async () => show(await call("context.list", {})),
-      keys: async () => show(await call("key.list", {})),
-      dependencies: async () => show(await call("dependency.report", { id: profileId() })),
-      catalog: async () => show(await call("catalog.list", { query: catalogQuery() })),
-      import: async () => show(await call("import.review", {})),
-      snapshots: async () => show(await call("snapshot.list", {}))
+
+      components: async () => {
+        setHeader("Composants");
+        const res = await call("component.list", {});
+        if (!res.ok) return renderError(res.error);
+        const rows = res.result || [];
+        metaEl.textContent = `${rows.length} adaptateurs`;
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Identifiant</th><th>État</th><th>Exécutable</th><th>Fichiers</th><th></th></tr></thead>
+            <tbody>
+              ${rows.map((c) => {
+                const ok = c.install_state === "installed";
+                return `<tr>
+                  <td class="mono">${esc(c.id)}</td>
+                  <td><span class="badge ${ok ? "ok" : ""}"><span class="dot ${ok ? "ok" : ""}"></span>${esc(c.install_state)}</span></td>
+                  <td class="mono">${esc(c.executable || "—")}</td>
+                  <td>${(c.files || []).length}</td>
+                  <td><button class="btn subtle" data-inspect="${esc(c.id)}" type="button">Inspecter</button></td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>`;
+        for (const btn of content.querySelectorAll("[data-inspect]")) {
+          btn.addEventListener("click", async () => {
+            const id = btn.dataset.inspect;
+            document.querySelector("#component").value = id;
+            const detail = await call("component.inspect", { id });
+            if (!detail.ok) return renderError(detail.error);
+            const d = detail.result;
+            setHeader(`Composant · ${d.id}`, d.install_state);
+            const vals = (d.validations || []).map((v) =>
+              `<tr><td class="mono">${esc(v.path)}</td><td><span class="badge ${v.status === "valid" ? "ok" : v.status === "invalid" ? "err" : "warn"}">${esc(v.status)}</span></td><td>${esc(v.detail)}</td></tr>`
+            ).join("");
+            content.innerHTML = vals
+              ? `<table><thead><tr><th>Fichier</th><th>Validation</th><th>Détail</th></tr></thead><tbody>${vals}</tbody></table>`
+              : `<div class="empty">Aucun fichier de configuration détecté pour <span class="mono">${esc(d.id)}</span>.</div>`;
+          });
+        }
+      },
+
+      profiles: async () => {
+        setHeader("Profils");
+        const list = await call("profile.list", {});
+        if (!list.ok) return renderError(list.error);
+        const profiles = list.result || [];
+        metaEl.textContent = `${profiles.length} profil(s)`;
+        if (!profiles.length) {
+          content.innerHTML = `<div class="empty">Aucun profil local. Créez-en un avec <code>linux-customizer profile create dev --name "Dev"</code>.</div>`;
+          return;
+        }
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Identifiant</th><th>Nom</th><th>Parent</th><th>État</th></tr></thead>
+            <tbody>
+              ${profiles.map((p) => `<tr>
+                <td class="mono">${esc(p.id)}</td>
+                <td>${esc(p.name)}</td>
+                <td class="mono">${esc(p.parent || "—")}</td>
+                <td>${p.error ? `<span class="badge err">${esc(p.error)}</span>` : `<span class="badge ok">valide</span>`}</td>
+              </tr>`).join("")}
+            </tbody>
+          </table>`;
+      },
+
+      studio: async () => {
+        setHeader(`Studio · ${componentId()}`, `profil ${profileId()}`);
+        const res = await call("studio.open", { profile: profileId(), component: componentId() });
+        if (!res.ok) return renderError(res.error);
+        const s = res.result;
+        content.innerHTML = `
+          <div class="kv-list">
+            <div class="kv-row"><div class="kv-key">Modes</div><div class="kv-val mono">${esc((s.modes || []).join(", "))}</div></div>
+            <div class="kv-row"><div class="kv-key">Prévisualisation</div><div class="kv-val">${esc(s.preview_level)}</div></div>
+            <div class="kv-row"><div class="kv-key">Validation</div><div class="kv-val"><span class="badge ${s.validation.status === "valid" ? "ok" : "err"}">${esc(s.validation.status)}</span> ${esc(s.validation.detail)}</div></div>
+          </div>
+          ${renderDiff(s.static_diff)}`;
+      },
+
+      themes: async () => {
+        setHeader("Thèmes");
+        const res = await call("theme.list", {});
+        if (!res.ok) return renderError(res.error);
+        const items = res.result || [];
+        metaEl.textContent = `${items.length} thème(s)`;
+        if (!items.length) {
+          content.innerHTML = `<div class="empty">Aucun thème sous <code>~/.config/linux-customizer/themes/</code>.</div>`;
+          return;
+        }
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Identifiant</th><th>Nom</th><th>Tokens</th></tr></thead>
+            <tbody>${items.map((t) => `<tr><td class="mono">${esc(t.id)}</td><td>${esc(t.name)}</td><td>${Object.keys(t.tokens || {}).length}</td></tr>`).join("")}</tbody>
+          </table>`;
+      },
+
+      contexts: async () => {
+        setHeader("Contextes");
+        const res = await call("context.list", {});
+        if (!res.ok) return renderError(res.error);
+        const items = res.result || [];
+        metaEl.textContent = `${items.length} contexte(s)`;
+        if (!items.length) {
+          content.innerHTML = `<div class="empty">Aucun contexte manuel. Créez-en un avec <code>linux-customizer context create work --name "Work" --profile dev</code>.</div>`;
+          return;
+        }
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Identifiant</th><th>Profil</th><th>Thème</th><th>État</th></tr></thead>
+            <tbody>${items.map((c) => `<tr>
+              <td class="mono">${esc(c.id)}</td>
+              <td class="mono">${esc(c.profile)}</td>
+              <td class="mono">${esc(c.theme || "—")}</td>
+              <td>${c.active ? `<span class="badge ok">actif</span>` : c.profile_exists ? `<span class="badge">prêt</span>` : `<span class="badge err">${esc(c.note)}</span>`}</td>
+            </tr>`).join("")}</tbody>
+          </table>`;
+      },
+
+      keys: async () => {
+        setHeader("Raccourcis");
+        const res = await call("key.list", {});
+        if (!res.ok) return renderError(res.error);
+        const k = res.result;
+        metaEl.textContent = `${(k.bindings || []).length} raccourcis · ${(k.findings || []).length} signalement(s)`;
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Composant</th><th>Combinaison</th><th>Action</th><th>Portée</th></tr></thead>
+            <tbody>${(k.bindings || []).map((b) => `<tr>
+              <td class="mono">${esc(b.component)}</td>
+              <td class="mono">${esc(b.combo)}</td>
+              <td>${esc(b.action)}</td>
+              <td>${esc(b.scope)}</td>
+            </tr>`).join("")}</tbody>
+          </table>
+          ${(k.findings || []).length ? `<div class="notice" style="margin-top:1rem">${k.findings.map((f) => `<div><span class="badge warn">${esc(f.class)}</span> <span class="mono">${esc(f.combo)}</span> — ${esc(f.left)}${f.right ? " / " + esc(f.right) : ""}</div>`).join("")}</div>` : ""}`;
+      },
+
+      dependencies: async () => {
+        setHeader(`Dépendances · ${profileId()}`);
+        const res = await call("dependency.report", { id: profileId() });
+        if (!res.ok) return renderError(res.error);
+        const d = res.result;
+        metaEl.textContent = d.compatibility;
+        const entries = d.entries || [];
+        if (!entries.length) {
+          content.innerHTML = `<div class="empty">Aucune dépendance déclarée sur le profil <span class="mono">${esc(d.profile_id)}</span>.</div>`;
+          return;
+        }
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Dépendance</th><th>Type</th><th>État</th><th>Instruction</th></tr></thead>
+            <tbody>${entries.map((e) => `<tr>
+              <td class="mono">${esc(e.id)}</td>
+              <td>${esc(e.kind)}</td>
+              <td><span class="badge ${e.severity === "blocage" ? "err" : e.severity === "avertissement" ? "warn" : "ok"}">${esc(e.resolution)}</span></td>
+              <td class="mono">${esc(e.instruction || "—")}</td>
+            </tr>`).join("")}</tbody>
+          </table>`;
+      },
+
+      catalog: async () => {
+        setHeader("Catalogue");
+        const res = await call("catalog.list", { query: catalogQuery() });
+        if (!res.ok) return renderError(res.error);
+        const items = res.result || [];
+        metaEl.textContent = `${items.length} entrée(s)`;
+        if (!items.length) {
+          content.innerHTML = `<div class="empty">Aucune entrée dans <code>~/.config/linux-customizer/catalog/index.toml</code>.</div>`;
+          return;
+        }
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Identifiant</th><th>Nom</th><th>Tags</th><th>Source</th></tr></thead>
+            <tbody>${items.map((c) => `<tr>
+              <td class="mono">${esc(c.id)}</td>
+              <td>${esc(c.name)}</td>
+              <td class="mono">${esc((c.tags || []).join(", "))}</td>
+              <td class="mono">${esc(c.source)}</td>
+            </tr>`).join("")}</tbody>
+          </table>`;
+      },
+
+      import: async () => {
+        setHeader("Import en revue");
+        const res = await call("import.review", {});
+        if (!res.ok) {
+          content.innerHTML = `<div class="empty">Aucune importation en attente. Lancez <code>linux-customizer import &lt;source&gt;</code>.</div>`;
+          return;
+        }
+        const r = res.result;
+        metaEl.textContent = `${r.kind} · ${(r.files || []).length} fichier(s)`;
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Fichier</th><th>Composant</th><th>Statut</th><th>Détail</th></tr></thead>
+            <tbody>${(r.files || []).map((f) => `<tr>
+              <td class="mono">${esc(f.relative_path)}</td>
+              <td class="mono">${esc(f.component || "—")}</td>
+              <td><span class="badge ${f.status === "recognized" ? "ok" : f.status === "secret" ? "err" : ""}">${esc(f.status)}</span></td>
+              <td>${esc(f.detail)}</td>
+            </tr>`).join("")}</tbody>
+          </table>`;
+      },
+
+      snapshots: async () => {
+        setHeader("Snapshots");
+        const res = await call("snapshot.list", {});
+        if (!res.ok) return renderError(res.error);
+        const items = res.result || [];
+        metaEl.textContent = `${items.length} transaction(s)`;
+        if (!items.length) {
+          content.innerHTML = `<div class="empty">Aucune transaction enregistrée pour le moment.</div>`;
+          return;
+        }
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Transaction</th><th>Fichiers</th><th>Date</th></tr></thead>
+            <tbody>${items.map((s) => `<tr>
+              <td class="mono">${esc(s.transaction_id)}</td>
+              <td>${esc(s.files)}</td>
+              <td class="mono">${esc(s.created_at)}</td>
+            </tr>`).join("")}</tbody>
+          </table>`;
+      }
     };
 
     document.querySelector("nav").addEventListener("click", (event) => {
-      const view = event.target.dataset.view;
+      const btn = event.target.closest("button[data-view]");
+      if (!btn) return;
+      const view = btn.dataset.view;
       if (view && views[view]) {
+        confirmBar.classList.remove("open");
         setActive(view);
         views[view]();
       }
     });
 
-    document.querySelector("#inspect-component").addEventListener("click", async () => {
-      show(await call("component.inspect", { id: componentId() }));
-    });
-
     document.querySelector("#diff").addEventListener("click", async () => {
-      show(await call("profile.diff", { id: profileId() }));
-    });
-
-    document.querySelector("#apply").addEventListener("click", async () => {
-      const accepted = window.confirm("Écrire les fichiers actifs du profil " + profileId() + " ?");
-      if (!accepted) {
-        show({ ok: false, error: "application annulée, aucun fichier actif modifié" });
+      confirmBar.classList.remove("open");
+      setHeader(`Prévisualisation · ${profileId()}`);
+      const res = await call("profile.diff", { id: profileId() });
+      if (!res.ok) return renderError(res.error);
+      const files = res.result.files || [];
+      metaEl.textContent = res.result.blocks_apply ? "application bloquée" : `${files.length} fichier(s)`;
+      if (!files.length) {
+        content.innerHTML = `<div class="empty">Aucun fichier configuré dans ce profil.</div>`;
         return;
       }
-      show(await call("profile.apply", { id: profileId(), approve: true }));
+      content.innerHTML = files.map((f) => `
+        <div style="margin-bottom:1.25rem">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+            <span class="mono">${esc(f.target_path)}</span>
+            <span class="badge ${f.blocks_apply ? "err" : f.relation === "identical" ? "ok" : "warn"}">${esc(f.relation)}</span>
+          </div>
+          ${renderDiff(f.unified_diff)}
+        </div>`).join("");
+    });
+
+    document.querySelector("#apply-trigger").addEventListener("click", () => {
+      confirmText.textContent = `Écrire les fichiers actifs du profil « ${profileId()} » ? Une sauvegarde complète est prise avant écriture.`;
+      confirmBar.classList.add("open");
+    });
+
+    document.querySelector("#confirm-cancel").addEventListener("click", () => {
+      confirmBar.classList.remove("open");
+    });
+
+    document.querySelector("#confirm-yes").addEventListener("click", async () => {
+      confirmBar.classList.remove("open");
+      setHeader(`Application · ${profileId()}`);
+      const res = await call("profile.apply", { id: profileId(), approve: true });
+      if (!res.ok) return renderError(res.error);
+      content.innerHTML = `<div class="notice ok">${esc(res.result.reason)} (transaction <span class="mono">${esc(res.result.transaction_id || "—")}</span>)</div>`;
     });
 
     views.status();
