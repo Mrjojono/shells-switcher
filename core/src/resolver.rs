@@ -66,25 +66,9 @@ pub fn resolve(
     detected: &[DetectedComponent],
 ) -> Result<ResolvedProfile> {
     let mut chain_defs = Vec::new();
-    let mut seen = Vec::new();
-    let mut cursor = root_id.to_string();
-    loop {
-        if seen.iter().any(|id: &String| id == &cursor) {
-            return Err(Error::Cycle(seen.join(" -> ") + " -> " + &cursor));
-        }
-        seen.push(cursor.clone());
-        let definition = load(&cursor)?;
-        let parent = definition.parent.clone();
-        chain_defs.push(definition);
-        match parent {
-            Some(parent) => cursor = parent,
-            None => break,
-        }
-        if seen.len() > 32 {
-            return Err(Error::Cycle(seen.join(" -> ")));
-        }
-    }
-    chain_defs.reverse();
+    let mut visiting = Vec::new();
+    let mut visited = std::collections::BTreeSet::new();
+    collect_chain(root_id, &load, &mut visiting, &mut visited, &mut chain_defs)?;
     let chain: Vec<String> = chain_defs.iter().map(|item| item.id.clone()).collect();
 
     let mut layers: BTreeMap<String, Layer> = BTreeMap::new();
@@ -136,6 +120,33 @@ pub fn resolve(
         dependencies,
         notes,
     })
+}
+
+fn collect_chain(
+    id: &str,
+    load: &impl Fn(&str) -> Result<ProfileDefinition>,
+    visiting: &mut Vec<String>,
+    visited: &mut std::collections::BTreeSet<String>,
+    out: &mut Vec<ProfileDefinition>,
+) -> Result<()> {
+    if visiting.iter().any(|seen| seen == id) {
+        return Err(Error::Cycle(visiting.join(" -> ") + " -> " + id));
+    }
+    if visited.contains(id) {
+        return Ok(());
+    }
+    if visiting.len() > 32 {
+        return Err(Error::Cycle(visiting.join(" -> ")));
+    }
+    visiting.push(id.to_string());
+    let definition = load(id)?;
+    for parent in &definition.parents {
+        collect_chain(parent, load, visiting, visited, out)?;
+    }
+    visiting.pop();
+    visited.insert(id.to_string());
+    out.push(definition);
+    Ok(())
 }
 
 fn apply_definition(definition: &Def, layers: &mut BTreeMap<String, Layer>, notes: &mut Vec<String>) {

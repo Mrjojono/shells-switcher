@@ -109,7 +109,7 @@ Une phase est franchie lorsque :
 
 ## 6. Après cette spécification
 
-Le schéma 1 est validé (décisions 21 et 22) et la décision 23 fige l'API JSON version 1. `core/` couvre les phases 1 à 8 : détection, profils, adaptateurs, transactions avec contrôle entre plan et application, import/export, studio/thèmes/presets, surfaces (CLI, API locale, interface locale, client Omarchy mince), contextes manuels, raccourcis, pull, et essais de sécurité du document 09 (`core/tests/security.rs`). Le guide d'usage vit dans `docs/usage.md` et l'installation utilisateur locale dans `packaging/install-user.sh`. Restent ouverts : GPUI, runtime WASM, paquetage par distribution et canal de mise à jour.
+Le schéma 1 est validé (décisions 21 et 22) et la décision 23 fige l'API JSON version 1. `core/` couvre les phases 1 à 8 ainsi que la fusion structurée (`merge` pour Starship et Kitty), le runtime WASM pur Rust (`wasmi` borné en fuel/mémoire, zéro import WASI), l'héritage multiple (`parents = [...]`) et le `sync push` contrôlé (phase 9). Le guide d'usage vit dans `docs/usage.md`, l'installation utilisateur locale dans `packaging/install-user.sh` et le paquet Arch/Omarchy dans `packaging/arch/PKGBUILD`. Restent ouverts : GPUI, catalogue communautaire, SDK de plugins public et canal de mise à jour.
 
 ## 7. Suivi des documents
 

@@ -71,6 +71,10 @@ enum Command {
         #[command(subcommand)]
         command: PullCommand,
     },
+    Sync {
+        #[command(subcommand)]
+        command: SyncCommand,
+    },
     Dependency {
         id: String,
     },
@@ -153,6 +157,17 @@ enum PullCommand {
     Review { id: String },
     Accept {
         id: String,
+        #[arg(long)]
+        approve: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SyncCommand {
+    Push {
+        id: String,
+        #[arg(long)]
+        remote: String,
         #[arg(long)]
         approve: bool,
     },
@@ -300,6 +315,17 @@ fn run(cli: Cli) -> Result<()> {
                     Ok(())
                 } else {
                     Err(linux_customizer::Error::Message(report.active_note))
+                }
+            }
+        },
+        Command::Sync { command } => match command {
+            SyncCommand::Push { id, remote, approve } => {
+                let report = engine.push_profile(&id, &remote, approve)?;
+                emit(cli.json, &report)?;
+                if report.pushed {
+                    Ok(())
+                } else {
+                    Err(linux_customizer::Error::Message(report.detail))
                 }
             }
         },

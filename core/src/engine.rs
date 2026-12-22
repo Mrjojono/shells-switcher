@@ -14,7 +14,7 @@ use crate::context;
 use crate::keys;
 use crate::paths::AppPaths;
 use crate::plugins;
-use crate::pull::{self, PullReport};
+use crate::pull::{self, PullReport, PushReport};
 use crate::resolver::{self, ResolvedProfile};
 use crate::storage::{Store, TransactionSummary};
 use crate::studio::{self, PresetView, StudioView, ThemeApplyReport, ThemeView};
@@ -427,6 +427,11 @@ impl Engine {
     pub fn pull_accept(&self, id: &str, approve: bool) -> Result<PullReport> {
         let profile = self.load_profile(id)?;
         pull::accept(&self.paths, &profile, approve)
+    }
+
+    pub fn push_profile(&self, id: &str, remote: &str, approve: bool) -> Result<PushReport> {
+        let profile = self.load_profile(id)?;
+        pull::push(&self.paths, &profile, remote, approve)
     }
 
     pub fn register_plugin(&self, manifest: &Path) -> Result<String> {

@@ -29,6 +29,126 @@ pub struct PullReport {
     pub writes_active_files: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct PushReport {
+    pub profile_id: String,
+    pub remote: String,
+    pub pushed: bool,
+    pub excluded_secrets: Vec<String>,
+    pub detail: String,
+    pub writes_active_files: bool,
+}
+
+pub fn push(
+    paths: &AppPaths,
+    profile: &ProfileDefinition,
+    remote: &str,
+    approve: bool,
+) -> Result<PushReport> {
+    if remote.trim().is_empty() || remote.contains('\n') || remote.contains('\0') {
+        return Err(Error::Message("cible Git distante refusée".into()));
+    }
+    let stage = paths.pull_dir(&profile.id).join("push-stage");
+    if stage.exists() {
+        fs::remove_dir_all(&stage)?;
+    }
+    let exported_dir = stage.join("export");
+    let exported = crate::export::export_profile(paths, &profile.id, &exported_dir, false)?;
+    if !approve {
+        let _ = fs::remove_dir_all(&stage);
+        return Ok(PushReport {
+            profile_id: profile.id.clone(),
+            remote: remote.to_string(),
+            pushed: false,
+            excluded_secrets: exported.excluded,
+            detail: "approbation absente, rien n'a été poussé".into(),
+            writes_active_files: false,
+        });
+    }
+    let repo_dir = stage.join("repo");
+    fs::create_dir_all(&repo_dir)?;
+    let local_directory = Path::new(remote).is_dir();
+    let mut clone = Command::new("git");
+    clone.arg("-c").arg("core.hooksPath=/dev/null");
+    if !local_directory {
+        clone.arg("-c").arg("protocol.file.allow=never");
+    }
+    let status = clone.arg("clone").arg(remote).arg(&repo_dir).status();
+    match status {
+        Err(err) => {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(Error::Message(format!("git indisponible : {err}")));
+        }
+        Ok(status) if !status.success() => {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(Error::Message(
+                "clone du dépôt distant refusé ou échoué avant push".into(),
+            ));
+        }
+        Ok(_) => {}
+    }
+    copy_tree(&exported_dir, &repo_dir)?;
+    let run_git = |args: &[&str]| -> Result<()> {
+        let status = Command::new("git")
+            .current_dir(&repo_dir)
+            .arg("-c")
+            .arg("core.hooksPath=/dev/null")
+            .arg("-c")
+            .arg("user.name=linux-customizer")
+            .arg("-c")
+            .arg("user.email=linux-customizer@local")
+            .args(args)
+            .status()
+            .map_err(|err| Error::Message(format!("git indisponible : {err}")))?;
+        if !status.success() {
+            return Err(Error::Message(format!("échec git {}", args.join(" "))));
+        }
+        Ok(())
+    };
+    let result = (|| -> Result<()> {
+        run_git(&["add", "-A"])?;
+        let diff_clean = Command::new("git")
+            .current_dir(&repo_dir)
+            .args(["diff", "--cached", "--quiet"])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !diff_clean {
+            run_git(&["commit", "-m", &format!("sync: profile {}", profile.id)])?;
+            run_git(&["push", "origin", "HEAD"])?;
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    result?;
+    Ok(PushReport {
+        profile_id: profile.id.clone(),
+        remote: remote.to_string(),
+        pushed: true,
+        excluded_secrets: exported.excluded,
+        detail: format!("profil {} poussé vers {}", profile.id, remote),
+        writes_active_files: false,
+    })
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.file_name().and_then(|name| name.to_str()) == Some(".git") {
+            continue;
+        }
+        let target = to.join(entry.file_name());
+        if path.is_dir() {
+            fs::create_dir_all(&target)?;
+            copy_tree(&path, &target)?;
+        } else if path.is_file() {
+            fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn review(paths: &AppPaths, profile: &ProfileDefinition) -> Result<PullReport> {
     if profile.provenance_kind != "git" || profile.provenance_url.is_empty() {
         return Err(Error::Message(

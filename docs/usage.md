@@ -70,9 +70,10 @@ linux-customizer import-accept --id mon-profil --name "Mon profil" --approve
 linux-customizer export mon-profil --to ./export-dir
 linux-customizer export mon-profil --to ./export-git --git
 
-# Pull contrôlé d'un profil issu de Git
+# Pull et push contrôlés d'un profil Git
 linux-customizer pull review mon-profil
 linux-customizer pull accept mon-profil --approve
+linux-customizer sync push mon-profil --remote <url-ou-chemin-git> --approve
 ```
 
 ## 5. Studio, thèmes, presets, contextes et raccourcis

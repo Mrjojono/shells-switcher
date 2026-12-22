@@ -141,6 +141,17 @@ fn dispatch(engine: &Engine, method: &str, params: &Value) -> Result<Value> {
             }
             json_ok(report)
         }
+        "sync.push" => {
+            let report = engine.push_profile(
+                &required_str(params, "id")?,
+                &required_str(params, "remote")?,
+                flag(params, "approve"),
+            )?;
+            if !report.pushed {
+                return Err(Error::Message(report.detail));
+            }
+            json_ok(report)
+        }
         "" => Err(Error::Message("méthode absente".into())),
         other => Err(Error::Message(format!("méthode inconnue : {other}"))),
     }

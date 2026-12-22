@@ -41,6 +41,7 @@ pub struct ProfileDefinition {
     pub version: String,
     pub description: String,
     pub parent: Option<String>,
+    pub parents: Vec<String>,
     pub platforms: Vec<String>,
     pub architectures: Vec<String>,
     pub distros: Vec<String>,
@@ -117,6 +118,8 @@ struct RawProfileBody {
     description: String,
     #[serde(default)]
     parent: Option<RawParent>,
+    #[serde(default)]
+    parents: Vec<String>,
     #[serde(default)]
     metadata: Option<RawMetadata>,
     #[serde(default)]
@@ -232,6 +235,15 @@ impl ProfileDefinition {
         let mut hasher = Sha256::new();
         hasher.update(&bytes);
         let content_sha256 = hex_encode(&hasher.finalize());
+        let mut parents = Vec::new();
+        if let Some(parent) = &raw.profile.parent {
+            parents.push(parent.id.clone());
+        }
+        for item in &raw.profile.parents {
+            if !parents.contains(item) {
+                parents.push(item.clone());
+            }
+        }
         Ok(Self {
             schema_version: raw.schema_version,
             id: raw.profile.id,
@@ -239,6 +251,7 @@ impl ProfileDefinition {
             version: raw.profile.version,
             description: raw.profile.description,
             parent: raw.profile.parent.map(|parent| parent.id),
+            parents,
             platforms: raw.compatibility.platforms,
             architectures: raw.compatibility.architectures,
             distros: raw.compatibility.distros,
@@ -314,6 +327,12 @@ fn validate_raw(raw: &RawProfile, home: &Path) -> Result<()> {
     if let Some(parent) = &raw.profile.parent {
         check_id(&parent.id, "profile.parent.id")?;
         if parent.id == raw.profile.id {
+            return Err(Error::Cycle(raw.profile.id.clone()));
+        }
+    }
+    for parent in &raw.profile.parents {
+        check_id(parent, "profile.parents")?;
+        if parent == &raw.profile.id {
             return Err(Error::Cycle(raw.profile.id.clone()));
         }
     }
