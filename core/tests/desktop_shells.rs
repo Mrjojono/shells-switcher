@@ -84,3 +84,29 @@ fn desktop_shell_switch_requires_explicit_approval_and_valid_id() {
     assert!(engine.switch_desktop_shell("../evil", true, true).is_err());
     assert!(engine.switch_desktop_shell("ii;rm", true, true).is_err());
 }
+
+#[test]
+fn desktop_shells_supports_explicit_shell_path_for_system_shell() {
+    let dir = tempdir().unwrap();
+    let shells_dir = dir.path().join(".config/omarchy/shells");
+    let ii_dir = shells_dir.join("ii");
+    let sys_shell = dir.path().join("system-shell");
+    fs::create_dir_all(&ii_dir).unwrap();
+    fs::create_dir_all(&sys_shell).unwrap();
+    fs::write(sys_shell.join("shell.qml"), "// omarchy default shell").unwrap();
+    fs::write(
+        ii_dir.join("manifest.conf"),
+        format!(
+            "NAME=\"Omarchy\"\nSHELL_PATH=\"{}\"\nLAUNCH=\"/usr/share/omarchy/bin/omarchy-launch-shell\"\n",
+            sys_shell.display()
+        ),
+    )
+    .unwrap();
+
+    let paths = AppPaths::explicit(dir.path().to_path_buf());
+    let engine = Engine::open(paths).unwrap();
+    let list = engine.list_desktop_shells().unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(list[0].installed);
+    assert_eq!(list[0].shell_path, sys_shell.display().to_string());
+}

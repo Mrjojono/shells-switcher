@@ -20,6 +20,7 @@ pub struct DesktopShell {
     pub name: String,
     pub description: String,
     pub qs_config: String,
+    pub shell_path: String,
     pub launch: String,
     pub active: bool,
     pub installed: bool,
@@ -69,6 +70,7 @@ pub fn list_desktop_shells(paths: &AppPaths) -> Result<Vec<DesktopShell>> {
             .cloned()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| dir_name.clone());
+        let shell_path_str = kv.get("SHELL_PATH").cloned().unwrap_or_default();
         let launch = kv
             .get("LAUNCH")
             .cloned()
@@ -76,7 +78,12 @@ pub fn list_desktop_shells(paths: &AppPaths) -> Result<Vec<DesktopShell>> {
             .unwrap_or_else(|| format!("qs -c {qs_config}"));
         let git = kv.get("GIT").cloned().unwrap_or_default();
 
-        let installed = qs_root.join(&qs_config).join("shell.qml").is_file();
+        let shell_dir = if !shell_path_str.is_empty() {
+            PathBuf::from(&shell_path_str)
+        } else {
+            qs_root.join(&qs_config)
+        };
+        let installed = shell_dir.join("shell.qml").is_file();
         let active = active_id.as_deref() == Some(dir_name.as_str());
 
         entries.push(DesktopShell {
@@ -84,6 +91,7 @@ pub fn list_desktop_shells(paths: &AppPaths) -> Result<Vec<DesktopShell>> {
             name,
             description,
             qs_config,
+            shell_path: shell_dir.display().to_string(),
             launch,
             active,
             installed,
